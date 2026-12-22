@@ -1,0 +1,42 @@
+name: Checklane Docker builder
+description: A Docker Buildx builder backed by a Checklane disk so layers and cache mounts stay between jobs.
+author: Checklane
+branding:
+  icon: layers
+  color: green
+inputs:
+  cache-key:
+    description: "Names the Checklane disk for this builder's cache (1 to 128 characters on one line). Use a separate key per image or group of images. Don't reuse a key from checklane/disk."
+    required: true
+  max-cache-size:
+    description: "Maximum cache size in GiB. BuildKit prunes the least recently used entries."
+    required: false
+    default: "20"
+  commit:
+    description: "When to save cache changes after a passed job that is allowed to save: true (always), false (never, the job's writes are dropped), or if-missing (only when the disk started empty and no other job saved it in the meantime)."
+    required: false
+    default: "true"
+  platforms:
+    description: "Target platforms the builder advertises. Rarely needed; set platforms on the build step instead."
+    required: false
+  buildkit-version:
+    description: "BuildKit version to run, such as v0.35.2. Defaults to Docker's stable release."
+    required: false
+  buildx-version:
+    description: "Buildx version to install, such as v0.39.1 or latest. Defaults to the version already on the runner."
+    required: false
+  driver-opts:
+    description: "Extra options for Buildx's docker-container driver, one per line."
+    required: false
+  max-parallelism:
+    description: "Maximum number of build steps BuildKit runs at once. Unlimited by default."
+    required: false
+outputs:
+  name:
+    description: "Name of the Buildx builder created by the step."
+  cached:
+    description: "Set to true when the builder started with a cache from an earlier job."
+runs:
+  using: node24
+  main: dist/main.js
+  post: dist/post.js

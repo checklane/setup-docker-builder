@@ -1,0 +1,99 @@
+# The action on Checklane's runners, with real disks: one job fills a build
+# cache, the next, on whichever server, builds from it.
+name: End to end
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "37 6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# The jobs of one run share a cache key with the next run's.
+concurrency:
+  group: e2e-${{ github.ref }}
+
+env:
+  # Build records are artifacts, which this test has no use for.
+  DOCKER_BUILD_RECORD_UPLOAD: "false"
+  RUN: ${{ github.run_id }}-${{ github.run_attempt }}
+
+jobs:
+  fill:
+    name: Fill a cache
+    runs-on: checklane-2vcpu
+    timeout-minutes: 10
+    services:
+      registry:
+        image: registry:2
+        ports: ["5000:5000"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./
+        id: builder
+        with:
+          cache-key: e2e-${{ github.ref_name }}
+          driver-opts: network=host
+      - name: The builder is on a disk, with the Docker Hub mirror
+        run: |
+          mountpoint /var/lib/checklane-builder/${{ steps.builder.outputs.name }}
+          docker exec buildx_buildkit_${{ steps.builder.outputs.name }}0 cat /etc/buildkit/buildkitd.toml
+          docker exec buildx_buildkit_${{ steps.builder.outputs.name }}0 grep -q docker.io /etc/buildkit/buildkitd.toml
+          docker buildx version; docker version --format '{{.Server.Version}}'
+      - name: Load
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: test/app
+          build-args: RUN=${{ env.RUN }}
+          load: true
+          tags: app:e2e
+      - run: docker run --rm app:e2e | grep -x "$RUN"
+      - name: Push
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: test/app
+          build-args: RUN=${{ env.RUN }}
+          push: true
+          tags: localhost:5000/app:e2e
+      - run: curl -fsS http://localhost:5000/v2/app/tags/list | grep e2e
+      - name: Bake
+        uses: docker/bake-action@59cb1203cd42bcefd40a1b6d73b589e48c86040e # v7.5.0
+        with:
+          source: .
+          files: test/app/docker-bake.hcl
+      - run: docker run --rm two:e2e | grep -x "$RUN"
+      - name: Another platform
+        run: docker buildx build --platform linux/arm64 --build-arg RUN="$RUN" test/app
+
+  reuse:
+    name: Build from it (${{ matrix.runner }})
+    needs: fill
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [checklane-2vcpu, checklane-4vcpu]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./
+        id: builder
+        with:
+          cache-key: e2e-${{ github.ref_name }}
+          commit: "false"
+      - name: The whole build comes from the cache
+        env:
+          CACHED: ${{ steps.builder.outputs.cached }}
+        run: |
+          test "$CACHED" = true
+          docker buildx build --load --progress plain --build-arg RUN="$RUN" -t app:e2e test/app 2>&1 | tee build.log
+          test "$(grep -c '^#[0-9]* CACHED' build.log)" -ge 4
+          docker run --rm app:e2e | grep -x "$RUN"
+      - name: So does the cache mount
+        run: |
+          docker buildx build --load --build-arg RUN=other -t mount:e2e test/app
+          docker run --rm mount:e2e cat /runs | grep -x "$RUN"
