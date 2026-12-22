@@ -1,6 +1,6 @@
 // Sets the builder up: BuildKit on the disk of the cache key, or a normal
 // builder without a cache when there is no disk. Nothing here fails the job.
-import { bindState, builderName, create, discard, ended, isRunning, lastWords, settings, } from "./builder.js";
+import { bindState, builderName, create, discard, giveUp, isRunning, lastWords, outcome, settings, } from "./builder.js";
 import { install } from "./buildx.js";
 import { commitModes, mount, unmount } from "./disk.js";
 import { brief, input, notice, reason, run, saveState, say, setOutput, timed, warning, } from "./lib.js";
@@ -86,23 +86,26 @@ async function onDisk(env, key, name, wanted) {
 // answers whether it runs on what was there. A whole state is only thrown
 // away when it is what stops BuildKit: BuildKit ends on it and starts on an
 // empty one. Whatever else fails (an image that can't be pulled, an option
-// BuildKit doesn't take) leaves it whole for the next job, and throws.
-async function startOn(env, key, name, wanted, at, whole) {
+// BuildKit doesn't take) leaves it for the next job, and throws. The mark goes
+// back only when BuildKit never ran on it or closed it.
+async function startOn(env, key, name, wanted, at, filled) {
+    let whole;
     open(at);
     try {
         await timed("Starting BuildKit", () => start(env, name, wanted, at));
         return true;
     }
     catch (error) {
-        const stopped = await ended(name);
+        const became = await outcome(name);
         const words = await lastWords(name);
+        whole = became === "never ran" || (await giveUp(name));
         await discard(name);
-        if (!whole) {
+        if (!filled) {
             await clear(at);
             throw error;
         }
-        if (!stopped) {
-            close(at);
+        if (became !== "ended") {
+            leave(at, whole);
             throw error;
         }
         say(`${reason(error)}\n${words}`);
@@ -114,12 +117,20 @@ async function startOn(env, key, name, wanted, at, whole) {
     catch (error) {
         await discard(name);
         await putBack(at);
-        close(at);
+        leave(at, whole);
         throw error;
     }
     await dropAside(at);
     warning(`BuildKit doesn’t start on the build cache of ${key}, so this job starts with an empty one. The log of this step says why.`);
     return false;
+}
+// leave leaves a state this job didn't use, marked closed when it is.
+function leave(at, whole) {
+    if (whole) {
+        close(at);
+        return;
+    }
+    say("BuildKit didn’t close the build cache, so the next job starts with an empty one");
 }
 async function start(env, name, wanted, at) {
     await bindState(name, stateOf(at));

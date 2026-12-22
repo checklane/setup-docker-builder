@@ -129,23 +129,31 @@ export async function isRunning(name: string): Promise<boolean> {
 }
 
 /**
- * Whether BuildKit ran and ended by itself, once or, as Docker starts it
- * again, over and over. It didn't when its image wasn't pulled, its volume
- * wasn't made, or it runs still without an answer.
+ * What became of a BuildKit that didn't start: it never ran (its image wasn't
+ * pulled, its volume wasn't made), it runs still without an answer, or it
+ * ended, once or, as Docker starts it again, over and over.
  */
-export async function ended(name: string): Promise<boolean> {
+export async function outcome(name: string): Promise<"never ran" | "runs" | "ended"> {
+  let said: string;
   try {
-    const said = await run("docker", [
+    said = await run("docker", [
       "inspect",
       "--format",
       "{{.State.Running}} {{.RestartCount}} {{.State.StartedAt}}",
       containerOf(name),
     ]);
-    const [running, restarts, started] = said.trim().split(" ");
-    return Number(restarts) > 0 || (running === "false" && !started?.startsWith("0001-"));
   } catch {
-    return false;
+    return "never ran";
   }
+  const [running, restarts, started] = said.trim().split(" ");
+  if (Number(restarts) > 0) {
+    return "ended";
+  }
+  if (running === "true") {
+    return "runs";
+  }
+
+  return !started || started.startsWith("0001-") ? "never ran" : "ended";
 }
 
 /** Makes the builder's volume a bind of folder, so its state is on the disk. */
@@ -205,18 +213,37 @@ export async function prune(name: string, maxBytes: number): Promise<void> {
   await run("docker", [...args, "--all"], bootTimeout);
 }
 
-/**
- * Stops BuildKit and removes its container, which lets go of the disk.
- * Answers whether it ended by itself, its databases closed: with 0, or 1 in
- * the versions that call the signal an error. One that had crashed before, was killed
- * (137) or panicked (2) didn't.
- */
-export async function stop(name: string): Promise<boolean> {
+// halt stops the container, giving BuildKit time to close its databases, and
+// removes it, which lets go of the disk. It answers its exit code.
+async function halt(name: string): Promise<string> {
   const container = containerOf(name);
-  const ran = await isRunning(name);
   await run("docker", ["stop", "--time", `${stopSeconds}`, container], (stopSeconds + 30) * 1000);
   const code = await run("docker", ["inspect", "--format", "{{.State.ExitCode}}", container]);
   await run("docker", ["rm", container]);
 
-  return ran && ["0", "1"].includes(code.trim());
+  return code.trim();
+}
+
+// closed are the exit codes of a BuildKit that ended by itself, its databases
+// closed: 0, or 1 in the versions that call the signal an error and for an
+// error as it starts. One that was killed (137) or panicked (2) didn't.
+const closed = ["0", "1"];
+
+// noBuildKit are the exit codes of an image that has no BuildKit to run.
+const noBuildKit = ["126", "127"];
+
+/** Stops a BuildKit that works, and answers whether it closed its state. One that had crashed before didn't. */
+export async function stop(name: string): Promise<boolean> {
+  const ran = await isRunning(name);
+
+  return closed.includes(await halt(name)) && ran;
+}
+
+/** Stops a BuildKit that didn't start, and answers whether it left the state closed. */
+export async function giveUp(name: string): Promise<boolean> {
+  try {
+    return [...closed, ...noBuildKit].includes(await halt(name));
+  } catch {
+    return false;
+  }
 }

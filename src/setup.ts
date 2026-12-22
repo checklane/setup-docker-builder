@@ -6,9 +6,10 @@ import {
   builderName,
   create,
   discard,
-  ended,
+  giveUp,
   isRunning,
   lastWords,
+  outcome,
   settings,
 } from "./builder.ts";
 import type { Settings } from "./builder.ts";
@@ -140,29 +141,32 @@ async function onDisk(
 // answers whether it runs on what was there. A whole state is only thrown
 // away when it is what stops BuildKit: BuildKit ends on it and starts on an
 // empty one. Whatever else fails (an image that can't be pulled, an option
-// BuildKit doesn't take) leaves it whole for the next job, and throws.
+// BuildKit doesn't take) leaves it for the next job, and throws. The mark goes
+// back only when BuildKit never ran on it or closed it.
 async function startOn(
   env: Env,
   key: string,
   name: string,
   wanted: Settings,
   at: string,
-  whole: boolean,
+  filled: boolean,
 ): Promise<boolean> {
+  let whole: boolean;
   open(at);
   try {
     await timed("Starting BuildKit", () => start(env, name, wanted, at));
     return true;
   } catch (error) {
-    const stopped = await ended(name);
+    const became = await outcome(name);
     const words = await lastWords(name);
+    whole = became === "never ran" || (await giveUp(name));
     await discard(name);
-    if (!whole) {
+    if (!filled) {
       await clear(at);
       throw error;
     }
-    if (!stopped) {
-      close(at);
+    if (became !== "ended") {
+      leave(at, whole);
       throw error;
     }
     say(`${reason(error)}\n${words}`);
@@ -174,7 +178,7 @@ async function startOn(
   } catch (error) {
     await discard(name);
     await putBack(at);
-    close(at);
+    leave(at, whole);
     throw error;
   }
   await dropAside(at);
@@ -183,6 +187,15 @@ async function startOn(
   );
 
   return false;
+}
+
+// leave leaves a state this job didn't use, marked closed when it is.
+function leave(at: string, whole: boolean): void {
+  if (whole) {
+    close(at);
+    return;
+  }
+  say("BuildKit didn’t close the build cache, so the next job starts with an empty one");
 }
 
 async function start(env: Env, name: string, wanted: Settings, at: string): Promise<void> {

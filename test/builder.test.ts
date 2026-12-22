@@ -322,15 +322,37 @@ test("a volume that can’t be made leaves a whole cache as it was, with a norma
   assert.equal(after.commands.filter((line) => line.startsWith("docker buildx create")).length, 1);
 });
 
-test("a BuildKit that runs but doesn’t answer leaves the cache as it was", async (t) => {
-  const after = await onWhole(t, (line) =>
-    line.startsWith("docker buildx create")
-      ? fail("timeout")
-      : line.includes("RestartCount")
-        ? "true 0"
-        : "",
-  );
-  assert.deepEqual([after.kept, after.disk], [true, "whole"]);
+test("a cache is marked whole again only when BuildKit closed it or never ran on it", async (t) => {
+  for (const [state, code, disk] of [
+    // Running without an answer: it closes the cache, or Docker kills it.
+    ["true 0 2026-01-01T00:00:00Z", "1", "whole"],
+    ["true 0 2026-01-01T00:00:00Z", "137", "damaged"],
+    // Made, but never started.
+    ["false 0 0001-01-01T00:00:00Z", "0", "whole"],
+    // Ending over and over, on an empty cache too: an error, a panic, a kill.
+    ["true 3 2026-01-01T00:00:00Z", "1", "whole"],
+    ["false 3 2026-01-01T00:00:00Z", "2", "damaged"],
+    ["true 3 2026-01-01T00:00:00Z", "137", "damaged"],
+    // An image without BuildKit in it.
+    ["false 3 2026-01-01T00:00:00Z", "127", "whole"],
+  ] as const) {
+    await t.test(`${state}, exit code ${code}`, async (inner) => {
+      const after = await onWhole(inner, (line) =>
+        line.startsWith("docker buildx create")
+          ? fail("timeout")
+          : line.includes("RestartCount")
+            ? state
+            : line.includes("ExitCode")
+              ? code
+              : "",
+      );
+      assert.deepEqual([after.kept, after.disk], [true, disk]);
+      // Never killed while it may have the cache open.
+      const stopped = after.commands.findIndex((line) => line.startsWith("docker stop"));
+      const removed = after.commands.findIndex((line) => line.startsWith("docker rm --force"));
+      assert.ok(state.includes("0001-") || (stopped >= 0 && stopped < removed));
+    });
+  }
 });
 
 test("a cache BuildKit ends on is thrown away", async (t) => {
@@ -344,15 +366,4 @@ test("a cache BuildKit ends on is thrown away", async (t) => {
   );
   assert.deepEqual([after.kept, after.cached, after.left], [false, false, ["state"]]);
   assert.match(after.said, /::warning::BuildKit doesn’t start on the build cache of web/);
-});
-
-test("a BuildKit that ends on an empty cache too leaves the old one as it was", async (t) => {
-  const after = await onWhole(t, (line) =>
-    line.startsWith("docker buildx create")
-      ? fail("unknown flag")
-      : line.includes("RestartCount")
-        ? "false 3"
-        : "",
-  );
-  assert.deepEqual([after.kept, after.disk, after.left], [true, "whole", ["closed.json", "state"]]);
 });
