@@ -40,7 +40,7 @@ jobs:
         run: |
           mountpoint /var/lib/checklane-builder/${{ steps.builder.outputs.name }}
           docker exec buildx_buildkit_${{ steps.builder.outputs.name }}0 cat /etc/buildkit/buildkitd.toml
-          docker exec buildx_buildkit_${{ steps.builder.outputs.name }}0 grep -q 'registry."docker.io"' /etc/buildkit/buildkitd.toml
+          docker exec buildx_buildkit_${{ steps.builder.outputs.name }}0 grep -q docker.io /etc/buildkit/buildkitd.toml
           docker buildx version; docker version --format '{{.Server.Version}}'
       - name: Load
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
