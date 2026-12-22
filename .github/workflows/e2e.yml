@@ -18,6 +18,8 @@ concurrency:
   group: e2e-${{ github.ref }}
 
 env:
+  # Build records are artifacts, which this test has no use for.
+  DOCKER_BUILD_RECORD_UPLOAD: "false"
   RUN: ${{ github.run_id }}-${{ github.run_attempt }}
 
 jobs:
@@ -57,7 +59,7 @@ jobs:
           build-args: RUN=${{ env.RUN }}
           push: true
           tags: localhost:5000/app:e2e
-      - run: docker pull localhost:5000/app:e2e
+      - run: curl -fsS http://localhost:5000/v2/app/tags/list | grep e2e
       - name: Bake
         uses: docker/bake-action@59cb1203cd42bcefd40a1b6d73b589e48c86040e # v7.5.0
         with:
