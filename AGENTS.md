@@ -1,0 +1,69 @@
+# checklane/setup-docker-builder
+
+The GitHub Action `uses: checklane/setup-docker-builder@v1`. It sets up a Docker builder
+whose layers and cache mounts stay between jobs, on a disk of Checklane's runners. Docker's
+own `docker/build-push-action`, `docker/bake-action` and `docker buildx build` use it
+unchanged. Write everything here as if Checklane's customers read it.
+
+## How it works
+
+1. `main` (`src/main.ts` → `src/setup.ts`) asks the machine for the disk of `cache-key`,
+   the way `checklane/disk` does (its AGENTS.md has the machine's API), mounted at
+   `/var/lib/checklane-builder/<builder>`. A disk keeps a folder for each path, so that
+   path must stay the same for a key.
+2. It makes the Docker volume Buildx keeps a builder's state in
+   (`buildx_buildkit_<builder>0_state`) a bind of `state/` on the disk, then has Buildx
+   create an ordinary `docker-container` builder of that name. BuildKit so runs on the disk,
+   and everything else about the builder is Docker's.
+3. `post` (`src/post.ts` → `src/finish.ts`) prunes the cache to `max-cache-size` when the disk
+   holds more, stops BuildKit, marks the state closed and unmounts the disk. The machine
+   keeps the disk after a job that succeeded, by `checklane/disk`'s rules.
+
+**A saved cache is whole or thrown away.** BuildKit writes `cache.db` without waiting for the
+disk (`NoSync`), so a copy from while it ran, or after a kill, can be damaged without
+BuildKit noticing. `closed.json` beside the state says BuildKit ended by itself. It is
+removed before BuildKit starts and written only after a clean stop (exit code 0, or 1 in
+versions that call the signal an error). State without it is deleted, and so is state
+BuildKit doesn't start on.
+
+**The config is the machine's plus ours.** Checklane's machines write
+`~/.docker/buildx/buildkitd.default.toml` with their mirror of Docker Hub. Buildx ignores
+that file once it is given a config, so `buildkitConfig` copies it and adds the cache's
+limit. BuildKit's own cleaning rules are replaced: they drop cache mounts unused for two
+days.
+
+## Rules
+
+- **Never fail the job.** Without a disk, warn and set up a normal builder. Without a
+  builder, warn: Docker builds with its default one.
+- **No runtime dependencies.** `dist/` is plain `tsc` output.
+- **`dist/` is committed.** Run `pnpm build` after changing `src/`; CI fails when it is out of
+  date.
+- **Words people read** say what happens to the user's job and what to do about it.
+
+## Commands
+
+```sh
+pnpm install
+pnpm check    # typecheck, lint, format check and tests
+pnpm format   # fix formatting
+pnpm build    # write dist/
+```
+
+Node 24 runs the TypeScript tests directly, so source files import each other with `.ts`
+extensions and use only erasable syntax. Lint is oxlint, formatting is oxfmt.
+
+## Workflows
+
+- `ci.yml`: types, lint, formatting, tests, `dist/` up to date, and the action off
+  Checklane.
+- `e2e.yml`: the action on Checklane's runners. One job fills a cache (load, push, bake,
+  another platform), two more build from it.
+- `release.yml`, by hand: tags a version and moves the major tag to it.
+
+Actions are pinned to a commit with the version in a comment.
+
+## Commits and pull requests
+
+Conventional Commits: `type(scope): summary`, lower-case, imperative, no trailing period.
+Never put customer data here: no customer names, repositories, organizations or logs.

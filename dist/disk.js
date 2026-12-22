@@ -1,0 +1,61 @@
+// The builder's disk, as the machine mounts it: the same endpoint as
+// checklane/disk's.
+import { ask, endpoint, onChecklane, reason, warning } from "./lib.js";
+/** The commit input's values: when what the job leaves in the cache is kept. */
+export const commitModes = ["true", "false", "if-missing"];
+// advice is what to do about a disk that isn't mounted, by what the machine said.
+const advice = [
+    [/paid from credit/, "Add credit on the Billing page of your Checklane dashboard."],
+    [/billing account is locked/, "Open the Billing page of your Checklane dashboard to unlock it."],
+    [/coming soon/, "Disks aren’t on for your organization yet."],
+    [
+        /at most \d+ disks/,
+        "Remove a checklane/disk or setup-docker-builder step from this job, or put more folders on one disk.",
+    ],
+    [/did not answer|has not started/, "This is on Checklane’s side: the next job tries again."],
+];
+/** Why the disk isn't mounted, and what to do about it. */
+export function why(said) {
+    const known = advice.find(([pattern]) => pattern.test(said));
+    const sentence = `${said.charAt(0).toUpperCase()}${said.slice(1)}`.replace(/[.\s]*$/, ".");
+    return known ? `${sentence} ${known[1]}` : sentence;
+}
+/** Mounts the disk of key at path, or answers why it isn't. */
+export async function mount(env, key, path, commit) {
+    const disks = endpoint(env);
+    if (!disks) {
+        return {
+            mounted: false,
+            why: onChecklane(env)
+                ? "This Checklane machine doesn’t offer disks."
+                : "The job isn’t running on Checklane.",
+        };
+    }
+    try {
+        const answer = await ask(disks, "/mount", { key, path, paths: [path], commit });
+        return { mounted: answer.mounted, why: why(answer.skipped || "no reason given") };
+    }
+    catch (error) {
+        return { mounted: false, why: why(reason(error)) };
+    }
+}
+/** Unmounts the disk of key. The machine does too when the job ends, so this only warns. */
+export async function unmount(env, key) {
+    const disks = endpoint(env);
+    if (!disks) {
+        return false;
+    }
+    let said;
+    try {
+        const answer = await ask(disks, "/unmount", { key });
+        if (answer.unmounted) {
+            return true;
+        }
+        said = answer.skipped || "no reason given";
+    }
+    catch (error) {
+        said = reason(error);
+    }
+    warning(`The disk of build cache ${key} isn’t unmounted yet; it will be when the job ends: ${said}`);
+    return false;
+}

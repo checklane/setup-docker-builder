@@ -1,0 +1,246 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import http from "node:http";
+import type { AddressInfo } from "node:net";
+import os from "node:os";
+import path from "node:path";
+import { test } from "node:test";
+import type { TestContext } from "node:test";
+
+import { builderName, buildkitConfig, settings, stop, volumeOf } from "../src/builder.ts";
+import { checksum } from "../src/buildx.ts";
+import { why } from "../src/disk.ts";
+import { finish } from "../src/finish.ts";
+import { out, shell } from "../src/lib.ts";
+import type { Env } from "../src/lib.ts";
+import { setup } from "../src/setup.ts";
+import { close, found, open, size } from "../src/state.ts";
+
+type Asked = { route: string; body: unknown };
+
+// machine is a disk endpoint answering each route with what it is given,
+// recording what it was asked.
+async function machine(t: TestContext, answers: Record<string, unknown>) {
+  const asked: Asked[] = [];
+  const server = http.createServer((request, response) => {
+    let body = "";
+    request.on("data", (chunk) => {
+      body += chunk;
+    });
+    request.on("end", () => {
+      const route = request.url ?? "";
+      asked.push({ route, body: JSON.parse(body) });
+      response.writeHead(200).end(JSON.stringify(answers[route]));
+    });
+  });
+  await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+  t.after(() => server.close());
+
+  return { asked, url: `http://127.0.0.1:${(server.address() as AddressInfo).port}` };
+}
+
+// output captures what the step writes.
+function output(t: TestContext): string[] {
+  const written: string[] = [];
+  const write = out.write;
+  out.write = (line) => {
+    written.push(line);
+  };
+  t.after(() => {
+    out.write = write;
+  });
+
+  return written;
+}
+
+// docker stands in for every command: answers says what one prints, or
+// throws; a container isn't running unless it says so.
+function docker(t: TestContext, answers: (line: string) => string = () => ""): string[] {
+  const commands: string[] = [];
+  const run = shell.run;
+  shell.run = async (command, args) => {
+    const line = [command, ...args].join(" ");
+    commands.push(line);
+    return answers(line);
+  };
+  t.after(() => {
+    shell.run = run;
+  });
+
+  return commands;
+}
+
+function folder(t: TestContext): string {
+  const at = fs.mkdtempSync(path.join(os.tmpdir(), "checklane-builder-test-"));
+  t.after(() => fs.rmSync(at, { recursive: true, force: true }));
+
+  return at;
+}
+
+function job(t: TestContext, extra: Env): Env & { GITHUB_STATE: string; GITHUB_OUTPUT: string } {
+  const at = folder(t);
+
+  return {
+    HOME: at,
+    RUNNER_TEMP: at,
+    GITHUB_STATE: path.join(at, "state"),
+    GITHUB_OUTPUT: path.join(at, "output"),
+    ...extra,
+  };
+}
+
+test("a key names the same builder in every job", () => {
+  assert.equal(builderName("web"), builderName("web"));
+  assert.notEqual(builderName("web"), builderName("api"));
+  assert.match(builderName("a key/with: anything"), /^checklane-[0-9a-f]{12}$/);
+  assert.equal(volumeOf("checklane-1"), "buildx_buildkit_checklane-10_state");
+});
+
+test("reads the inputs, and warns about one it can’t read", () => {
+  const wrong: string[] = [];
+  const read = settings(
+    {
+      "INPUT_MAX-CACHE-SIZE": "lots",
+      "INPUT_MAX-PARALLELISM": "-1",
+      "INPUT_BUILDKIT-VERSION": "v0.35.2",
+      "INPUT_DRIVER-OPTS": "network=host\n\nenv.A=b",
+      INPUT_PLATFORMS: "linux/amd64\nlinux/arm64",
+    },
+    (message) => wrong.push(message),
+  );
+  assert.deepEqual(read, {
+    maxBytes: 20 * 1024 ** 3,
+    parallelism: 0,
+    platforms: "linux/amd64,linux/arm64",
+    driverOpts: ["image=moby/buildkit:v0.35.2", "network=host", "env.A=b"],
+  });
+  assert.equal(wrong.length, 2);
+});
+
+test("an image in driver-opts wins over buildkit-version", () => {
+  const read = settings(
+    { "INPUT_BUILDKIT-VERSION": "v0.35.2", "INPUT_DRIVER-OPTS": "image=example.com/buildkit" },
+    assert.fail,
+  );
+  assert.deepEqual(read.driverOpts, ["image=example.com/buildkit"]);
+});
+
+test("BuildKit’s config keeps the mirror and adds the cache’s limit", () => {
+  const wanted = { maxBytes: 5, parallelism: 3, platforms: "", driverOpts: [] };
+  const mirror = '[registry."docker.io"]\n  mirrors = ["192.0.2.1:5000"]\n';
+  const config = buildkitConfig(mirror, wanted);
+  assert.ok(config.startsWith(mirror.trimEnd()));
+  assert.match(config, /\[worker\.oci\]\n {2}gc = true\n {2}max-parallelism = 3\n/);
+  assert.equal(config.match(/maxUsedSpace = 5\n/g)?.length, 2);
+  assert.doesNotMatch(config, /keepDuration/);
+
+  const own = "[worker.oci]\n  gc = false\n";
+  assert.equal(buildkitConfig(own, wanted), own);
+});
+
+test("a state is whole only once BuildKit closed it", (t) => {
+  const mount = folder(t);
+  assert.equal(found(mount), "empty");
+  fs.mkdirSync(path.join(mount, "state"));
+  assert.equal(found(mount), "damaged");
+  close(mount);
+  assert.equal(found(mount), "whole");
+  open(mount);
+  assert.equal(found(mount), "damaged");
+});
+
+test("BuildKit closed its state when it ran and ended by itself", async (t) => {
+  for (const [running, code, whole] of [
+    ["true", "0", true],
+    ["true", "1", true],
+    ["true", "2", false],
+    ["true", "137", false],
+    ["false", "1", false],
+  ] as const) {
+    await t.test(`running ${running}, exit code ${code}`, async (inner) => {
+      docker(inner, (line) =>
+        line.includes("State.Running") ? running : line.includes("State.ExitCode") ? code : "",
+      );
+      assert.equal(await stop("checklane-1"), whole);
+    });
+  }
+});
+
+test("off Checklane, warns and sets up a normal builder", async (t) => {
+  const lines = output(t);
+  const commands = docker(t);
+  const env = job(t, { "INPUT_CACHE-KEY": "web" });
+  await setup(env);
+  assert.match(
+    lines.join(""),
+    /::warning::Docker builds without the cache of web in this job\. The job isn’t running on Checklane\./,
+  );
+  assert.ok(commands.some((line) => line.startsWith("docker buildx create")));
+  assert.ok(!commands.some((line) => line.startsWith("docker volume create")));
+  assert.equal(
+    fs.readFileSync(env.GITHUB_OUTPUT, "utf8"),
+    `name=${builderName("web")}\ncached=false\n`,
+  );
+  assert.equal(fs.readFileSync(env.GITHUB_STATE, "utf8"), `name=${builderName("web")}\n`);
+
+  await finish({ ...env, STATE_name: builderName("web") });
+  assert.equal(commands.at(-1), `docker buildx rm --force ${builderName("web")}`);
+});
+
+test("without a disk, says why and sets up a normal builder", async (t) => {
+  const disks = await machine(t, {
+    "/mount": { mounted: false, skipped: "disks are paid from credit" },
+  });
+  const lines = output(t);
+  const commands = docker(t);
+  const env = job(t, {
+    "INPUT_CACHE-KEY": "web",
+    CHECKLANE_DISK_URL: disks.url,
+    CHECKLANE_DISK_TOKEN: "token",
+  });
+  await setup(env);
+  const at = `/var/lib/checklane-builder/${builderName("web")}`;
+  assert.deepEqual(disks.asked, [
+    { route: "/mount", body: { key: "web", path: at, paths: [at], commit: "true" } },
+  ]);
+  assert.match(lines.join(""), /Disks are paid from credit\. Add credit on the Billing page/);
+  assert.ok(commands.some((line) => line.startsWith("docker buildx create")));
+});
+
+test("a builder that doesn’t start leaves the job Docker’s default one", async (t) => {
+  const lines = output(t);
+  docker(t, (line) => {
+    if (line.startsWith("docker buildx create")) {
+      throw new Error("no such image");
+    }
+    return "";
+  });
+  await setup(job(t, { "INPUT_CACHE-KEY": "web" }));
+  assert.match(lines.join(""), /::warning::No builder is set up, .*: no such image/);
+  assert.equal(process.exitCode ?? 0, 0);
+});
+
+test("a second step with the key uses the builder that is there", async (t) => {
+  output(t);
+  const commands = docker(t, (line) => (line.includes("State.Running") ? "true\n" : ""));
+  const env = job(t, { "INPUT_CACHE-KEY": "web" });
+  await setup(env);
+  assert.equal(commands.at(-1), `docker buildx use ${builderName("web")}`);
+  assert.ok(!fs.existsSync(env.GITHUB_STATE));
+});
+
+test("an unknown reason is said as given", () => {
+  assert.equal(why("already mounted"), "Already mounted.");
+  assert.match(why("a job mounts at most 4 disks"), /^A job mounts at most 4 disks\. Remove a/);
+});
+
+test("reads a release’s checksums", () => {
+  const sums = "aa *buildx-v1.linux-amd64\nbb *buildx-v1.linux-arm64\n";
+  assert.equal(checksum(sums, "buildx-v1.linux-arm64"), "bb");
+  assert.throws(() => checksum(sums, "buildx-v1.linux-riscv64"), /the release has no/);
+});
+
+test("sizes are read by people", () => {
+  assert.equal(size(300 * 1024 ** 2), "300 MiB");
+  assert.equal(size(2.5 * 1024 ** 3), "2.5 GiB");
+});
