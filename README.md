@@ -50,7 +50,7 @@ If BuildKit was killed instead of stopped cleanly, its cache may be damaged. The
 - **`commit`**: Controls when cache changes are saved, as long as the job passes and is allowed to save.
   - `true` (default): always save changes.
   - `false`: never save changes. The job reads the cache and its writes are dropped.
-  - `if-missing`: save only when the disk started empty.
+  - `if-missing`: save only when the disk started empty and no other job saved it in the meantime.
 - **`platforms`**: Target platforms the builder advertises. Rarely needed; pass `platforms` to your build step instead.
 - **`buildkit-version`**: BuildKit version to run, such as `v0.35.2`. Defaults to Docker's stable release.
 - **`buildx-version`**: Buildx version to install, such as `v0.39.1` or `latest`. Defaults to the version already on the runner.

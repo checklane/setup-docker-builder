@@ -13,7 +13,7 @@ inputs:
     required: false
     default: "20"
   commit:
-    description: "When to save cache changes after a passed job that is allowed to save: true (always), false (never, the job's writes are dropped), or if-missing (only when the disk started empty)."
+    description: "When to save cache changes after a passed job that is allowed to save: true (always), false (never, the job's writes are dropped), or if-missing (only when the disk started empty and no other job saved it in the meantime)."
     required: false
     default: "true"
   platforms:
