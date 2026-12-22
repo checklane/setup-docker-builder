@@ -23,14 +23,14 @@ export async function finish(env: Env): Promise<void> {
   const maxBytes = Number(env.STATE_maxBytes);
   try {
     if (maxBytes > 0 && usedBytes(at) > maxBytes) {
-      await timed("Removing what was used longest ago", () => prune(name, maxBytes));
+      await timed("Pruning least recently used cache", () => prune(name, maxBytes));
     }
   } catch (error) {
-    warning(`The build cache of ${key} isn’t pruned: ${reason(error)}`);
+    warning(`Couldn’t prune build cache ${key}: ${reason(error)}`);
   }
 
   let closed = false;
-  let failed = "BuildKit was killed before it was done";
+  let failed = "BuildKit was killed before it could finish shutting down";
   try {
     closed = await timed("Stopping BuildKit", () => stop(name));
   } catch (error) {
@@ -40,7 +40,7 @@ export async function finish(env: Env): Promise<void> {
   if (closed) {
     try {
       close(at);
-      say(`The build cache of ${key} holds ${size(usedBytes(at))}`);
+      say(`Build cache for ${key} is ${size(usedBytes(at))}`);
     } catch (error) {
       closed = false;
       failed = reason(error);
@@ -48,8 +48,8 @@ export async function finish(env: Env): Promise<void> {
   }
   if (!closed) {
     warning(
-      `The build cache of ${key} isn’t closed, so the next job may start with an empty one: ${failed}`,
+      `Build cache for ${key} wasn’t closed cleanly, so the next job may start with an empty cache: ${failed}`,
     );
   }
-  await timed("Unmounting the disk", () => unmount(env, key));
+  await timed("Unmounting disk", () => unmount(env, key));
 }

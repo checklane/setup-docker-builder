@@ -22,7 +22,7 @@ export const shell = {
                     return;
                 }
                 const said = (stderr || stdout).trim() || error.message;
-                const why = error.killed ? `no answer within ${timeout / 1000} seconds` : said;
+                const why = error.killed ? `timed out after ${timeout / 1000} seconds` : said;
                 reject(new Error(`${command} ${args.slice(0, 2).join(" ")}: ${why}`));
             });
         });

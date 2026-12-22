@@ -10,7 +10,7 @@ const architectures = { x64: "amd64", arm64: "arm64" };
 async function get(url) {
     const response = await fetch(url, { signal: AbortSignal.timeout(downloadTimeout) });
     if (!response.ok) {
-        throw new Error(`${url} answered ${response.status}`);
+        throw new Error(`${url} returned HTTP ${response.status}`);
     }
     return response;
 }
@@ -29,14 +29,14 @@ export function checksum(sums, file) {
             return sum;
         }
     }
-    throw new Error(`the release has no ${file}`);
+    throw new Error(`release checksums.txt doesn’t list ${file}`);
 }
 /** Installs the version for the job's user and answers which it is. */
 export async function install(env, version) {
     const tag = await release(version);
     const architecture = architectures[process.arch];
     if (process.platform !== "linux" || !architecture) {
-        throw new Error(`there is none for ${process.platform} on ${process.arch}`);
+        throw new Error(`no Buildx release for ${process.platform}/${process.arch}`);
     }
     const file = `buildx-${tag}.linux-${architecture}`;
     const [sums, binary] = await Promise.all([
@@ -45,7 +45,7 @@ export async function install(env, version) {
     ]);
     const bytes = Buffer.from(binary);
     if (createHash("sha256").update(bytes).digest("hex") !== checksum(sums, file)) {
-        throw new Error(`the checksum of ${file} is wrong`);
+        throw new Error(`checksum mismatch for ${file}`);
     }
     const docker = env.DOCKER_CONFIG || path.join(env.HOME || os.homedir(), ".docker");
     const plugins = path.join(docker, "cli-plugins");

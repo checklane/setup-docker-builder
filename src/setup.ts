@@ -51,9 +51,11 @@ export async function setup(env: Env): Promise<void> {
   const version = input(env, "buildx-version");
   if (version) {
     try {
-      say(`Buildx ${await install(env, version)} installed`);
+      say(`Installed Buildx ${await install(env, version)}`);
     } catch (error) {
-      warning(`Buildx ${version} isn’t installed, so the runner’s own is used: ${reason(error)}`);
+      warning(
+        `Couldn’t install Buildx ${version}, using the runner’s built-in version instead: ${reason(error)}`,
+      );
     }
   }
 
@@ -61,7 +63,9 @@ export async function setup(env: Env): Promise<void> {
     await run("docker", ["buildx", "use", name]);
     setOutput(env, "name", name);
     setOutput(env, "cached", "true");
-    say(`An earlier step set up the builder of ${key} already: it is the current one again`);
+    say(
+      `Builder for ${key} is already running from an earlier step; selected it as the active builder`,
+    );
     return;
   }
   // From here the post step has a builder to clean up, whatever comes of it.
@@ -72,7 +76,7 @@ export async function setup(env: Env): Promise<void> {
     cached = await onDisk(env, key, name, wanted);
   } else {
     warning(
-      "setup-docker-builder needs a cache-key of 1 to 128 characters on one line, so Docker builds without a cache.",
+      "setup-docker-builder requires a cache-key of 1 to 128 characters on one line. Setting up a normal builder without a saved cache.",
     );
   }
   if (cached === null && !(await normal(env, name, wanted))) {
@@ -93,14 +97,14 @@ async function onDisk(
   let commit = input(env, "commit") || "true";
   if (!commitModes.includes(commit)) {
     warning(
-      `commit is true, false or if-missing, not ${commit}: this job reads the build cache and doesn’t change it`,
+      `Invalid commit value "${commit}" (expected true, false or if-missing). Continuing read-only so this job doesn’t modify the build cache.`,
     );
     commit = "false";
   }
   const at = mountOf(name);
-  const disk = await timed("Mounting the disk", () => mount(env, key, at, commit));
+  const disk = await timed("Mounting disk", () => mount(env, key, at, commit));
   if (!disk.mounted) {
-    warning(`Docker builds without the cache of ${key} in this job. ${disk.why}`);
+    warning(`Setting up a normal builder without the saved cache for ${key}. ${disk.why}`);
     return null;
   }
   saveState(env, "key", key);
@@ -109,7 +113,7 @@ async function onDisk(
     let holds = found(at);
     if (holds === "damaged") {
       warning(
-        `The build cache of ${key} wasn’t closed by the job that saved it, so this job starts with an empty one.`,
+        `The build cache for ${key} wasn’t closed cleanly by the previous job, so this job starts with an empty cache.`,
       );
       await clear(at);
       holds = "empty";
@@ -121,14 +125,16 @@ async function onDisk(
     saveState(env, "maxBytes", String(wanted.maxBytes));
     notice(
       holds === "whole"
-        ? `Docker builds with the cache of ${key}: ${size(before)}`
-        : `Docker builds with the cache of ${key}, which is empty`,
+        ? `Docker builder ready with cached state for ${key} (${size(before)})`
+        : `Docker builder ready with an empty cache for ${key}`,
     );
 
     return holds === "whole";
   } catch (error) {
     say(reason(error));
-    warning(`Docker builds without the cache of ${key} in this job: ${brief(error)}`);
+    warning(
+      `Couldn’t start the builder with the cache for ${key}; falling back to a normal builder without a saved cache: ${brief(error)}`,
+    );
     await discard(name);
     await unmount(env, key);
     saveState(env, "key", "");
@@ -174,7 +180,7 @@ async function startOn(
 
   await putAside(at);
   try {
-    await timed("Starting BuildKit on an empty cache", () => start(env, name, wanted, at));
+    await timed("Starting BuildKit with an empty cache", () => start(env, name, wanted, at));
   } catch (error) {
     await discard(name);
     await putBack(at);
@@ -183,7 +189,7 @@ async function startOn(
   }
   await dropAside(at);
   warning(
-    `BuildKit doesn’t start on the build cache of ${key}, so this job starts with an empty one. The log of this step says why.`,
+    `BuildKit couldn’t start with the saved cache for ${key}, so this job starts with an empty cache. See the step log above for details.`,
   );
 
   return false;
@@ -195,7 +201,7 @@ function leave(at: string, whole: boolean): void {
     close(at);
     return;
   }
-  say("BuildKit didn’t close the build cache, so the next job starts with an empty one");
+  say("BuildKit didn’t close cleanly, so the next job will start with an empty cache");
 }
 
 async function start(env: Env, name: string, wanted: Settings, at: string): Promise<void> {
@@ -211,7 +217,9 @@ async function normal(env: Env, name: string, wanted: Settings): Promise<boolean
   } catch (error) {
     await discard(name);
     say(reason(error));
-    warning(`No builder is set up, so Docker builds with its default one: ${brief(error)}`);
+    warning(
+      `Couldn’t set up the Buildx builder; Docker will use its default builder instead: ${brief(error)}`,
+    );
     return false;
   }
 }

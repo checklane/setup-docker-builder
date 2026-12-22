@@ -5,13 +5,13 @@
   </picture>
 </p>
 
-A GitHub Action for [Checklane](https://checklane.sh) Linux x64 runners that sets up a Docker builder (Buildx with BuildKit) whose layers and cache mounts stay between jobs on a Checklane disk. `docker/build-push-action`, `docker/bake-action` and `docker buildx build` use it unchanged. Nothing is downloaded or uploaded as a cache, so `cache-from` and `cache-to` can go.
+A GitHub Action for [Checklane](https://checklane.sh) Linux x64 runners that sets up a Docker Buildx builder backed by a Checklane disk. Image layers and BuildKit cache mounts stay on the disk between jobs, with nothing to download or upload. `docker/build-push-action`, `docker/bake-action` and `docker buildx build` use it unchanged, without `cache-from` or `cache-to`.
 
-> **Preview:** Disks are switched on per organization. If your organization does not have them yet, the step warns and sets up a normal builder without a kept cache.
+> **Preview:** Disks are in preview and switched on per organization. If your organization doesn't have them yet, the step warns and sets up a normal builder without a saved cache.
 
 ## Quick start
 
-Put `checklane/setup-docker-builder@v1` before your build step and give it a `cache-key`.
+Add `checklane/setup-docker-builder@v1` before your build step and give it a `cache-key`.
 
 ```yaml
 jobs:
@@ -30,41 +30,41 @@ jobs:
 
 A new `cache-key` starts with an empty cache. The next job in your repository that uses the same key starts with the layers and cache mounts the last saved job left there.
 
-Plain `docker build` uses Docker's own builder, not this one. Use `docker/build-push-action`, `docker/bake-action` or `docker buildx build`.
+Plain `docker build` uses Docker's default builder instead of this one. Use `docker/build-push-action`, `docker/bake-action` or `docker buildx build`.
 
 ## How it works
 
 1. The action mounts the Checklane disk named by `cache-key`.
-2. It starts BuildKit with its state on that disk and makes it the current Buildx builder.
-3. At the end of the job, the post step removes what was used longest ago if the cache is over `max-cache-size`, stops BuildKit and unmounts the disk.
-4. If the job passed and may save, Checklane keeps the disk for later jobs in the repository that use the same `cache-key`.
+2. It starts BuildKit with its state on that disk and makes it the active Buildx builder.
+3. At the end of the job, the post step prunes the least recently used entries if the cache is over `max-cache-size`, stops BuildKit and unmounts the disk.
+4. If the job passed and is allowed to save, Checklane keeps the disk for later jobs in the repository that use the same `cache-key`.
 
-If BuildKit was killed instead of stopped, its cache may be damaged. The next job throws it away, says so and starts with an empty one.
+If BuildKit was killed instead of stopped cleanly, its cache may be damaged. The next job discards it, logs a warning and starts with an empty cache.
 
 ## Inputs
 
 `cache-key` is required.
 
-- **`cache-key`**: Names the Checklane disk for this builder (1 to 128 characters on one line). Use one key per image or group of images built in the same job. Because it names a disk, do not use the same key in `checklane/disk`.
-- **`max-cache-size`**: The most cache to keep, in GiB. BuildKit removes what was used longest ago, after builds and at the end of the job. Default is `20`.
-- **`commit`**: When the job's cache changes are saved for later jobs, if the job passes and may save.
+- **`cache-key`**: Names the Checklane disk for this builder (1 to 128 characters on one line). Use one key per image or group of images built in the same job. Because it names a Checklane disk, don't reuse a key from `checklane/disk`.
+- **`max-cache-size`**: Maximum cache size in GiB (default: `20`). BuildKit prunes the least recently used entries after builds and at the end of the job.
+- **`commit`**: Controls when cache changes are saved, as long as the job passes and is allowed to save.
   - `true` (default): always save changes.
   - `false`: never save changes. The job reads the cache and its writes are dropped.
   - `if-missing`: save only when the disk started empty.
-- **`platforms`**: Target platforms the builder says it builds for. Rarely needed; pass `platforms` to your build step instead.
+- **`platforms`**: Target platforms the builder advertises. Rarely needed; pass `platforms` to your build step instead.
 - **`buildkit-version`**: BuildKit version to run, such as `v0.35.2`. Defaults to Docker's stable release.
 - **`buildx-version`**: Buildx version to install, such as `v0.39.1` or `latest`. Defaults to the version already on the runner.
-- **`driver-opts`**: Options for Buildx's `docker-container` driver, one per line.
-- **`max-parallelism`**: Build steps BuildKit runs at once. No limit by default.
+- **`driver-opts`**: Extra options for Buildx's `docker-container` driver, one per line.
+- **`max-parallelism`**: Maximum number of build steps BuildKit runs at once. Unlimited by default.
 
 ## Outputs
 
-- **`name`**: The name of the Buildx builder created by the step.
-- **`cached`**: `true` when the builder started with a cache an earlier job left.
+- **`name`**: Name of the Buildx builder created by the step.
+- **`cached`**: `true` when the builder started with a cache from an earlier job.
 
 ## Examples
 
-The workflow snippets below go under `steps:` in a job running on Checklane after checkout.
+Add these snippets under `steps:` after checkout on a Checklane runner.
 
 ### Several images in one job
 
@@ -116,7 +116,7 @@ Set `load: true` to load the built image into the runner's Docker daemon so late
 
 ### Cache mounts in your Dockerfile
 
-BuildKit cache mounts (`RUN --mount=type=cache`) are kept on the disk between jobs along with image layers.
+BuildKit cache mounts (`RUN --mount=type=cache`) stay on the disk between jobs alongside image layers.
 
 ```dockerfile
 FROM node:22-slim
@@ -160,7 +160,7 @@ Use `commit: false` on jobs that should read the cache without replacing it.
 
 ### Replacing docker/setup-buildx-action with a gha cache
 
-Replace `docker/setup-buildx-action` with `checklane/setup-docker-builder` and drop `cache-from` and `cache-to`.
+Replace `docker/setup-buildx-action` with `checklane/setup-docker-builder` and remove `cache-from` and `cache-to`.
 
 Before:
 
@@ -189,7 +189,7 @@ After:
 ## Switching from useblacksmith/setup-docker-builder
 
 - Keep `cache-key`, `platforms`, `buildkit-version`, `buildx-version`, `driver-opts` and `max-parallelism`.
-- Drop `nofallback`, `github-token` and `skip-integrity-check`.
+- Remove `nofallback`, `github-token` and `skip-integrity-check`.
 - Rename `max-cache-size-mb` to `max-cache-size` and convert the value to GiB (for example, `max-cache-size: 20`).
 - Replace `useblacksmith/build-push-action` with `docker/build-push-action@v7`.
 
@@ -201,24 +201,25 @@ Pass build secrets with BuildKit secret mounts (`--mount=type=secret`), never as
 
 Each `cache-key` is stored on a Checklane disk, so the disk rules apply here too.
 
-- **Linux x64 runners only, not in container jobs.** Works on `checklane-2vcpu`, `checklane-4vcpu` and other Checklane Linux x64 runners. In a job with `container:` it can't use a disk.
-- **4 disks per job.** Each `cache-key` takes one of the job's 4 disks, alongside any `checklane/disk` steps.
-- **Separate keys for parallel jobs.** When jobs with the same `cache-key` overlap, each works on its own copy of the cache and every save replaces the one before it. Changes are never merged. Give parallel jobs that build different images different keys, or use `commit: false` to choose which job saves.
-- **What saves.** Passed jobs on any branch save by default; admins can limit a repository to the default branch on the [Caching page](https://checklane.sh/caching). Failed or cancelled jobs and pull requests from forks never save.
-- **Repository storage limit.** Repositories start with 25 GiB for all disks together (up to 500 GiB on the Caching page). With several keys in one repository, their `max-cache-size` values together should fit inside the repository's limit.
-- **Price and retention.** Disk storage is $0.35 per GiB a month, measured every hour and paid from credit (not free minutes). A disk unused for 7 days is deleted.
+- **Linux x64 runners only, not in container jobs.** Works on `checklane-2vcpu`, `checklane-4vcpu` and other Checklane Linux x64 runners. Jobs with `container:` can't mount a disk.
+- **4 disks per job.** Each `cache-key` counts as one of the job's 4 disks, alongside any `checklane/disk` steps.
+- **Separate keys for parallel jobs.** When jobs with the same `cache-key` overlap, each works on its own copy as last saved when it started. The last job to finish wins: its save replaces the ones before. Changes are never merged. Give parallel jobs that build different images separate keys, or use `commit: false` on jobs that shouldn't save.
+- **What saves.** Passed jobs on any branch save by default (in `push`, `pull_request`, `merge_group`, `schedule` and `workflow_dispatch` runs), so anyone who can push a branch can change what later jobs start with. Admins can restrict a repository to **Only the default branch** under **Saved by** on the [Caching page](https://checklane.sh/caching). Failed or cancelled jobs, pull requests from forks and runs started by `pull_request_target`, `issue_comment` or `workflow_run` never save, though they still start with the cache.
+- **Repository storage limit.** Repositories start with 25 GiB for all disks together (an admin can set up to 500 GiB on the Caching page). At the limit, **Keep going** (default) removes the disks used longest ago; **Stop** keeps what is there and saves no more. With several keys in one repository, make sure their `max-cache-size` totals fit inside the repository's limit.
+- **Price and retention.** Disk storage is $0.35 per GiB a month from the first GiB, with no free part. It is measured hourly and paid from credit (not free minutes). Without credit, the job runs without its disks and the step says so. A disk no job has used for 7 days is deleted.
+- **Not a backup.** Each disk lives on one Checklane server and can be lost with it.
 
-See [checklane/disk limits](https://github.com/checklane/disk#limits) for the rest of the disk rules, including what saves, branch restrictions, overlapping jobs and billing.
+See [checklane/disk limits](https://github.com/checklane/disk#limits) for the full disk rules.
 
 ## Off Checklane or without a disk
 
-Off Checklane, or when a disk cannot be mounted (for example, without preview enabled, without credit or over the 4-disk limit), the action warns and sets up a normal builder without a kept cache. **The action never fails your job.**
+Off Checklane, or when a disk can't be mounted (for example, without preview access, without credit or over the 4-disk limit), the action warns and sets up a normal builder without a saved cache. **The action never fails your job.**
 
 ## FAQ
 
 ### How do I sign in to a private registry?
 
-Use `docker/login-action@v4` before your build step as usual. Images from Docker Hub are pulled through Checklane's mirror as before.
+Use `docker/login-action@v4` before your build step as usual. Images from Docker Hub still pull through Checklane's mirror.
 
 ### How do I start with an empty cache?
 
@@ -226,7 +227,7 @@ Use a new `cache-key`, such as `web-v2`.
 
 ### Do I need a separate save step?
 
-No. The action's post step prunes the cache to `max-cache-size`, stops BuildKit and unmounts the disk. Checklane saves it if the job passes and may save.
+No. The post step prunes the cache to `max-cache-size`, stops BuildKit and unmounts the disk. If the job passes and is allowed to save, Checklane keeps it.
 
 ## Development
 

@@ -174,7 +174,7 @@ test("off Checklane, warns and sets up a normal builder", async (t) => {
   await setup(env);
   assert.match(
     lines.join(""),
-    /::warning::Docker builds without the cache of web in this job\. The job isn’t running on Checklane\./,
+    /::warning::Setting up a normal builder without the saved cache for web\. This job isn’t running on Checklane\./,
   );
   assert.ok(commands.some((line) => line.startsWith("docker buildx create")));
   assert.ok(!commands.some((line) => line.startsWith("docker volume create")));
@@ -204,7 +204,7 @@ test("without a disk, says why and sets up a normal builder", async (t) => {
   assert.deepEqual(disks.asked, [
     { route: "/mount", body: { key: "web", path: at, paths: [at], commit: "true" } },
   ]);
-  assert.match(lines.join(""), /Disks are paid from credit\. Add credit at https/);
+  assert.match(lines.join(""), /Disks are paid from credit\. Buy credit at https/);
   assert.ok(commands.some((line) => line.startsWith("docker buildx create")));
 });
 
@@ -217,7 +217,7 @@ test("a builder that doesn’t start leaves the job Docker’s default one", asy
     return "";
   });
   await setup(job(t, { "INPUT_CACHE-KEY": "web" }));
-  assert.match(lines.join(""), /::warning::No builder is set up, .*: no such image/);
+  assert.match(lines.join(""), /::warning::Couldn’t set up the Buildx builder; .*: no such image/);
   assert.equal(process.exitCode ?? 0, 0);
 });
 
@@ -241,7 +241,10 @@ test("an unknown reason is said as given", () => {
 test("reads a release’s checksums", () => {
   const sums = "aa *buildx-v1.linux-amd64\nbb *buildx-v1.linux-arm64\n";
   assert.equal(checksum(sums, "buildx-v1.linux-arm64"), "bb");
-  assert.throws(() => checksum(sums, "buildx-v1.linux-riscv64"), /the release has no/);
+  assert.throws(
+    () => checksum(sums, "buildx-v1.linux-riscv64"),
+    /doesn’t list buildx-v1.linux-riscv64/,
+  );
 });
 
 test("sizes are read by people", () => {
@@ -307,7 +310,7 @@ test("a pull that fails leaves a whole cache as it was", async (t) => {
   );
   assert.deepEqual([after.kept, after.disk, after.cached], [true, "whole", false]);
   assert.ok(after.unmounted);
-  assert.match(after.said, /::warning::Docker builds without the cache of web in this job/);
+  assert.match(after.said, /::warning::Couldn’t start the builder with the cache for web/);
 });
 
 test("a volume that can’t be made leaves a whole cache as it was, with a normal builder", async (t) => {
@@ -365,5 +368,5 @@ test("a cache BuildKit ends on is thrown away", async (t) => {
         : "",
   );
   assert.deepEqual([after.kept, after.cached, after.left], [false, false, ["state"]]);
-  assert.match(after.said, /::warning::BuildKit doesn’t start on the build cache of web/);
+  assert.match(after.said, /::warning::BuildKit couldn’t start with the saved cache for web/);
 });

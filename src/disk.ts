@@ -11,20 +11,20 @@ export const commitModes = ["true", "false", "if-missing"];
 
 // advice is what to do about a disk that isn't mounted, by what the machine said.
 const advice: [RegExp, string][] = [
-  [/paid from credit/, "Add credit at https://checklane.sh/usage/billing."],
-  [/billing account is locked/, "See https://checklane.sh/usage/billing to unlock it."],
-  [/coming soon/, "Your organization doesn’t have disks yet."],
+  [/paid from credit/, "Buy credit at https://checklane.sh/usage/billing."],
+  [/billing account is locked/, "Check https://checklane.sh/usage/billing for details."],
+  [/coming soon/, "Your organization isn’t in the disks preview yet."],
   [
     /at most \d+ disks/,
-    "Each cache-key and each checklane/disk step takes one: use one cache-key for the job’s images.",
+    "Each cache-key and each checklane/disk step counts toward the limit. Share one cache-key across images built in this job.",
   ],
   [
     /already mounted/,
-    "A checklane/disk step of this job uses the same key: give this one another.",
+    "A checklane/disk step in this job already uses this key. Use a different cache-key here.",
   ],
   [
     /did not answer|could not be (put in place|mounted)|the machine answered|fetch failed/,
-    "This is a problem at Checklane, not in your workflow. The next job tries again.",
+    "This is a problem on Checklane’s side, not in your workflow. The next job will try again.",
   ],
 ];
 
@@ -49,9 +49,9 @@ export async function mount(
       mounted: false,
       why: onChecklane(env)
         ? fs.existsSync("/.dockerenv")
-          ? "A job with container: can’t use a disk."
-          : "This Checklane machine doesn’t offer disks."
-        : "The job isn’t running on Checklane.",
+          ? "Jobs with container: can’t use a disk."
+          : "This Checklane runner doesn’t support disks."
+        : "This job isn’t running on Checklane.",
     };
   }
   try {
@@ -80,7 +80,7 @@ export async function unmount(env: Env, key: string): Promise<boolean> {
     said = reason(error);
   }
   warning(
-    `The disk of build cache ${key} isn’t unmounted yet; it will be when the job ends: ${said}`,
+    `Disk for build cache ${key} couldn’t be unmounted yet; the runner will unmount it when the job ends: ${said}`,
   );
 
   return false;

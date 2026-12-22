@@ -46,13 +46,17 @@ export type Settings = {
 export function settings(env: Env, wrong: (message: string) => void): Settings {
   let gib = Number(input(env, "max-cache-size") || "20");
   if (!Number.isFinite(gib) || gib <= 0) {
-    wrong(`max-cache-size is a number of GiB, not ${input(env, "max-cache-size")}: 20 is used`);
+    wrong(
+      `Invalid max-cache-size "${input(env, "max-cache-size")}" (expected a positive number of GiB). Using the default of 20 GiB.`,
+    );
     gib = 20;
   }
   const given = input(env, "max-parallelism");
   let parallelism = Number(given || "0");
   if (!Number.isInteger(parallelism) || parallelism < 0) {
-    wrong(`max-parallelism is a whole number, not ${given}: build steps run without a limit`);
+    wrong(
+      `Invalid max-parallelism "${given}" (expected a whole number). Running without a parallelism limit.`,
+    );
     parallelism = 0;
   }
   const driverOpts = lines(env, "driver-opts");
