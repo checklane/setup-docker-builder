@@ -203,7 +203,7 @@ Each `cache-key` is stored on a Checklane disk, so the disk rules apply here too
 
 - **Linux x64 runners only, not in container jobs.** Works on `checklane-2vcpu`, `checklane-4vcpu` and other Checklane Linux x64 runners. In a job with `container:` it can't use a disk.
 - **4 disks per job.** Each `cache-key` takes one of the job's 4 disks, alongside any `checklane/disk` steps.
-- **Separate keys for parallel jobs.** When jobs with the same `cache-key` overlap, only the first to finish saves and changes are never merged. Give parallel jobs that build different images different keys.
+- **Separate keys for parallel jobs.** When jobs with the same `cache-key` overlap, each works on its own copy of the cache and every save replaces the one before it. Changes are never merged. Give parallel jobs that build different images different keys, or use `commit: false` to choose which job saves.
 - **What saves.** Passed jobs on any branch save by default; admins can limit a repository to the default branch on the [Caching page](https://checklane.sh/caching). Failed or cancelled jobs and pull requests from forks never save.
 - **Repository storage limit.** Repositories start with 25 GiB for all disks together (up to 500 GiB on the Caching page). With several keys in one repository, their `max-cache-size` values together should fit inside the repository's limit.
 - **Price and retention.** Disk storage is $0.35 per GiB a month, measured every hour and paid from credit (not free minutes). A disk unused for 7 days is deleted.
