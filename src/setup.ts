@@ -1,6 +1,10 @@
 // Sets the builder up: BuildKit on the disk of the cache key, or a normal
 // builder without a cache when there is no disk. Nothing here fails the job.
 
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+
 import {
   bindState,
   builderName,
@@ -11,6 +15,7 @@ import {
   lastWords,
   outcome,
   settings,
+  startOf,
 } from "./builder.ts";
 import type { Settings } from "./builder.ts";
 import { install } from "./buildx.ts";
@@ -62,7 +67,7 @@ export async function setup(env: Env): Promise<void> {
   if (await isRunning(name)) {
     await run("docker", ["buildx", "use", name]);
     setOutput(env, "name", name);
-    setOutput(env, "cached", "true");
+    setOutput(env, "cached", String(startedCached(env, name)));
     say(
       `Builder for ${key} is already running from an earlier step; selected it as the active builder`,
     );
@@ -84,6 +89,20 @@ export async function setup(env: Env): Promise<void> {
   }
   setOutput(env, "name", name);
   setOutput(env, "cached", String(cached === true));
+  fs.rmSync(cachedNote(env, name), { force: true });
+  if (cached) {
+    fs.writeFileSync(cachedNote(env, name), "");
+  }
+}
+
+// cachedNote is a file that says the builder started with a cache, for later
+// steps of the job with the same key: a step's own state only reaches its post step.
+function cachedNote(env: Env, name: string): string {
+  return path.join(env.RUNNER_TEMP || os.tmpdir(), `${name}.cached`);
+}
+
+function startedCached(env: Env, name: string): boolean {
+  return fs.existsSync(cachedNote(env, name));
 }
 
 // onDisk starts the builder on the key's disk and answers whether it had a
@@ -123,6 +142,7 @@ async function onDisk(
       holds = "empty";
     }
     saveState(env, "maxBytes", String(wanted.maxBytes));
+    saveState(env, "start", await startOf(name));
     notice(
       holds === "whole"
         ? `Docker builder ready with cached state for ${key} (${size(before)})`

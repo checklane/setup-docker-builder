@@ -1,6 +1,9 @@
 // Sets the builder up: BuildKit on the disk of the cache key, or a normal
 // builder without a cache when there is no disk. Nothing here fails the job.
-import { bindState, builderName, create, discard, giveUp, isRunning, lastWords, outcome, settings, } from "./builder.js";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { bindState, builderName, create, discard, giveUp, isRunning, lastWords, outcome, settings, startOf, } from "./builder.js";
 import { install } from "./buildx.js";
 import { commitModes, mount, unmount } from "./disk.js";
 import { brief, input, notice, reason, run, saveState, say, setOutput, timed, warning, } from "./lib.js";
@@ -22,7 +25,7 @@ export async function setup(env) {
     if (await isRunning(name)) {
         await run("docker", ["buildx", "use", name]);
         setOutput(env, "name", name);
-        setOutput(env, "cached", "true");
+        setOutput(env, "cached", String(startedCached(env, name)));
         say(`Builder for ${key} is already running from an earlier step; selected it as the active builder`);
         return;
     }
@@ -40,6 +43,18 @@ export async function setup(env) {
     }
     setOutput(env, "name", name);
     setOutput(env, "cached", String(cached === true));
+    fs.rmSync(cachedNote(env, name), { force: true });
+    if (cached) {
+        fs.writeFileSync(cachedNote(env, name), "");
+    }
+}
+// cachedNote is a file that says the builder started with a cache, for later
+// steps of the job with the same key: a step's own state only reaches its post step.
+function cachedNote(env, name) {
+    return path.join(env.RUNNER_TEMP || os.tmpdir(), `${name}.cached`);
+}
+function startedCached(env, name) {
+    return fs.existsSync(cachedNote(env, name));
 }
 // onDisk starts the builder on the key's disk and answers whether it had a
 // cache; null when there is no disk or BuildKit doesn't start on it.
@@ -68,6 +83,7 @@ async function onDisk(env, key, name, wanted) {
             holds = "empty";
         }
         saveState(env, "maxBytes", String(wanted.maxBytes));
+        saveState(env, "start", await startOf(name));
         notice(holds === "whole"
             ? `Docker builder ready with cached state for ${key} (${size(before)})`
             : `Docker builder ready with an empty cache for ${key}`);

@@ -25,6 +25,11 @@ BuildKit noticing. `closed.json` beside the state says BuildKit ended by itself.
 removed before BuildKit starts and written only after a clean stop (exit code 0, or 1 in
 versions that call the signal an error). State without it is deleted.
 
+The BuildKit that stops must also be the run that started with the job. One killed during a
+build runs again by the end of the job and stops cleanly, on a cache that may be damaged.
+Compare `StartedAt`, not only `RestartCount`: Docker's restart policy raises the count, but
+the next `docker buildx` command starts a stopped BuildKit too, and that leaves it at 0.
+
 **A whole cache is only thrown away for its own fault:** when BuildKit ran on it, ended, and
 starts on an empty one. When the image can't be pulled or the volume can't be made,
 BuildKit never touched it: the mark goes back and the next job finds it whole.

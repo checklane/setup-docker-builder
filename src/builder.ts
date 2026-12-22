@@ -160,6 +160,21 @@ export async function outcome(name: string): Promise<"never ran" | "runs" | "end
   return !started || started.startsWith("0001-") ? "never ran" : "ended";
 }
 
+/**
+ * When BuildKit started, to know as the job ends whether it is the same run of
+ * it; "" when Docker started it again already.
+ */
+export async function startOf(name: string): Promise<string> {
+  try {
+    const format = "{{.RestartCount}} {{.State.StartedAt}}";
+    const said = await run("docker", ["inspect", "--format", format, containerOf(name)]);
+    const [restarts, started] = said.trim().split(" ");
+    return restarts === "0" && started ? started : "";
+  } catch {
+    return "";
+  }
+}
+
 /** Makes the builder's volume a bind of folder, so its state is on the disk. */
 export async function bindState(name: string, folder: string): Promise<void> {
   await asRoot("mkdir", ["-p", folder]);
@@ -218,14 +233,16 @@ export async function prune(name: string, maxBytes: number): Promise<void> {
 }
 
 // halt stops the container, giving BuildKit time to close its databases, and
-// removes it, which lets go of the disk. It answers its exit code.
-async function halt(name: string): Promise<string> {
+// removes it, which lets go of the disk. It answers its exit code and when that
+// run of it started.
+async function halt(name: string): Promise<{ code: string; start: string }> {
   const container = containerOf(name);
   await run("docker", ["stop", "--time", `${stopSeconds}`, container], (stopSeconds + 30) * 1000);
   const code = await run("docker", ["inspect", "--format", "{{.State.ExitCode}}", container]);
+  const start = await startOf(name);
   await run("docker", ["rm", container]);
 
-  return code.trim();
+  return { code: code.trim(), start };
 }
 
 // closed are the exit codes of a BuildKit that ended by itself, its databases
@@ -236,17 +253,30 @@ const closed = ["0", "1"];
 // noBuildKit are the exit codes of an image that has no BuildKit to run.
 const noBuildKit = ["126", "127"];
 
-/** Stops a BuildKit that works, and answers whether it closed its state. One that had crashed before didn't. */
-export async function stop(name: string): Promise<boolean> {
+/**
+ * Stops a BuildKit that works, and answers why its state isn't whole, null when
+ * it is. One that was killed during a build runs again by now: Docker starts it
+ * again, and so does the next docker buildx command, which Docker doesn't count
+ * as a restart. It ends well then, on a state that may be damaged. So the run
+ * that ends must be the one that started at start.
+ */
+export async function stop(name: string, start: string): Promise<string | null> {
   const ran = await isRunning(name);
+  const last = await halt(name);
+  if (!ran) {
+    return "BuildKit stopped during the job";
+  }
+  if (!closed.includes(last.code)) {
+    return "BuildKit was killed before it could finish shutting down";
+  }
 
-  return closed.includes(await halt(name)) && ran;
+  return start && last.start === start ? null : "BuildKit stopped and started again during the job";
 }
 
 /** Stops a BuildKit that didn't start, and answers whether it left the state closed. */
 export async function giveUp(name: string): Promise<boolean> {
   try {
-    return [...closed, ...noBuildKit].includes(await halt(name));
+    return [...closed, ...noBuildKit].includes((await halt(name)).code);
   } catch {
     return false;
   }

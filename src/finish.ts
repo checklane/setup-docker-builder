@@ -29,24 +29,22 @@ export async function finish(env: Env): Promise<void> {
     warning(`Couldn’t prune build cache ${key}: ${reason(error)}`);
   }
 
-  let closed = false;
-  let failed = "BuildKit was killed before it could finish shutting down";
+  let failed: string | null;
   try {
-    closed = await timed("Stopping BuildKit", () => stop(name));
+    failed = await timed("Stopping BuildKit", () => stop(name, env.STATE_start ?? ""));
   } catch (error) {
     failed = reason(error);
   }
   await discard(name);
-  if (closed) {
+  if (failed === null) {
     try {
       close(at);
       say(`Build cache for ${key} is ${size(usedBytes(at))}`);
     } catch (error) {
-      closed = false;
       failed = reason(error);
     }
   }
-  if (!closed) {
+  if (failed !== null) {
     warning(
       `Build cache for ${key} wasn’t closed cleanly, so the next job may start with an empty cache: ${failed}`,
     );

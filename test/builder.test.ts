@@ -151,20 +151,39 @@ test("a state is whole only once BuildKit closed it", (t) => {
 });
 
 test("BuildKit closed its state when it ran and ended by itself", async (t) => {
-  for (const [running, code, whole] of [
-    ["true", "0", true],
-    ["true", "1", true],
-    ["true", "2", false],
-    ["true", "137", false],
-    ["false", "1", false],
+  const first = "2026-01-01T00:00:00.1Z";
+  const later = "2026-01-01T00:05:00.2Z";
+  for (const [running, ended, whole] of [
+    ["true", `0 0 ${first}`, true],
+    ["true", `1 0 ${first}`, true],
+    ["true", `2 0 ${first}`, false],
+    ["true", `137 0 ${first}`, false],
+    ["false", `1 0 ${first}`, false],
+    // Killed during a build and started again, by Docker or by Buildx, which
+    // leaves the count at 0: it ends well, on a cache that may be damaged.
+    ["true", `0 1 ${later}`, false],
+    ["true", `0 0 ${later}`, false],
   ] as const) {
-    await t.test(`running ${running}, exit code ${code}`, async (inner) => {
+    await t.test(`running ${running}, ended ${ended}`, async (inner) => {
+      const [code, ...run] = ended.split(" ");
       docker(inner, (line) =>
-        line.includes("State.Running") ? running : line.includes("State.ExitCode") ? code : "",
+        line.includes("State.Running")
+          ? running
+          : line.includes("State.ExitCode")
+            ? (code ?? "")
+            : line.includes("StartedAt")
+              ? run.join(" ")
+              : "",
       );
-      assert.equal(await stop("checklane-1"), whole);
+      assert.equal((await stop("checklane-1", first)) === null, whole);
     });
   }
+  await t.test("a start that isn’t known is never whole", async (inner) => {
+    docker(inner, (line) =>
+      line.includes("State.Running") ? "true" : line.includes("State.ExitCode") ? "0" : "0 ",
+    );
+    assert.notEqual(await stop("checklane-1", ""), null);
+  });
 });
 
 test("off Checklane, warns and sets up a normal builder", async (t) => {
@@ -230,6 +249,27 @@ test("a second step with the key uses the builder that is there", async (t) => {
   assert.ok(!fs.existsSync(env.GITHUB_STATE));
 });
 
+test("a second step with the key says whether the first one found a cache", async (t) => {
+  for (const whole of [true, false]) {
+    await t.test(`${whole ? "a" : "no"} cache`, async (inner) => {
+      let created = false;
+      const { env } = await onWhole(
+        inner,
+        (line) => {
+          created ||= line.startsWith("docker buildx create");
+          return line.includes("State.Running") ? String(created) : "";
+        },
+        whole,
+      );
+      const second = { ...env, GITHUB_OUTPUT: `${env.GITHUB_OUTPUT}-2` };
+      await setup(second);
+      for (const one of [env, second]) {
+        assert.match(fs.readFileSync(one.GITHUB_OUTPUT, "utf8"), new RegExp(`cached=${whole}`));
+      }
+    });
+  }
+});
+
 test("an unknown reason is said as given", () => {
   assert.equal(why("a reason from a newer machine"), "A reason from a newer machine.");
   assert.match(
@@ -255,7 +295,7 @@ test("sizes are read by people", () => {
 // onWhole runs the step on a disk that holds a whole cache, with docker
 // answering as answers says and root's commands done for real. It answers
 // whether the cache is still there, and what is on the disk after.
-async function onWhole(t: TestContext, answers: (line: string) => string) {
+async function onWhole(t: TestContext, answers: (line: string) => string, whole = true) {
   const disks = await machine(t, { "/mount": { mounted: true }, "/unmount": { unmounted: true } });
   const root = mounts.root;
   mounts.root = folder(t);
@@ -266,7 +306,9 @@ async function onWhole(t: TestContext, answers: (line: string) => string) {
   const layer = path.join(at, "state", "layer");
   fs.mkdirSync(path.dirname(layer), { recursive: true });
   fs.writeFileSync(layer, "a layer");
-  close(at);
+  if (whole) {
+    close(at);
+  }
   const lines = output(t);
   const commands = docker(t, (line) => {
     if (line.startsWith("sudo -n ")) {
@@ -293,6 +335,9 @@ async function onWhole(t: TestContext, answers: (line: string) => string) {
     said: lines.join(""),
     unmounted: disks.asked.some((one) => one.route === "/unmount"),
     commands,
+    env,
+    at,
+    lines,
   };
 }
 
@@ -369,4 +414,39 @@ test("a cache BuildKit ends on is thrown away", async (t) => {
   );
   assert.deepEqual([after.kept, after.cached, after.left], [false, false, ["state"]]);
   assert.match(after.said, /::warning::BuildKit couldn’t start with the saved cache for web/);
+});
+
+test("a job marks the cache whole only when BuildKit ran from start to end", async (t) => {
+  const first = "2026-01-01T00:00:00.1Z";
+  for (const [what, during, disk] of [
+    ["nothing happens", {}, "whole"],
+    [
+      "Docker starts a killed one again",
+      { restarts: 1, started: "2026-01-01T00:05:00.2Z" },
+      "damaged",
+    ],
+    ["Buildx starts a killed one again", { started: "2026-01-01T00:05:00.2Z" }, "damaged"],
+  ] as const) {
+    await t.test(what, async (inner) => {
+      let now = { restarts: 0, started: first };
+      let created = false;
+      const { env, at, lines } = await onWhole(inner, (line) => {
+        created ||= line.startsWith("docker buildx create");
+        return line
+          .slice(line.indexOf("{{"), line.lastIndexOf("}}") + 2)
+          .replace("{{.State.Running}}", String(created))
+          .replace("{{.State.ExitCode}}", "0")
+          .replace("{{.RestartCount}}", String(now.restarts))
+          .replace("{{.State.StartedAt}}", now.started);
+      });
+      now = { ...now, ...during };
+      const saved = fs.readFileSync(env.GITHUB_STATE, "utf8").trim().split("\n");
+      const state = Object.fromEntries(
+        saved.map((line) => [`STATE_${line.split("=")[0]}`, line.slice(line.indexOf("=") + 1)]),
+      );
+      await finish({ ...env, ...state });
+      assert.equal(found(at), disk);
+      assert.equal(lines.join("").includes("::warning::"), disk === "damaged");
+    });
+  }
 });
