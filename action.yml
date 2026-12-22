@@ -6,36 +6,36 @@ branding:
   color: green
 inputs:
   cache-key:
-    description: Names the build cache. Jobs of the repository that use the same key get the same cache. Use one key for each image, or each group of images one job builds.
+    description: "Names the Checklane disk that holds the builder's cache (1 to 128 characters on one line). Use a separate key for each image or group of images a job builds, not one used with checklane/disk."
     required: true
   max-cache-size:
-    description: The most build cache to keep, in GiB. What was used longest ago is removed first.
+    description: "The most cache to keep, in GiB. BuildKit removes what was used longest ago."
     required: false
     default: "20"
   commit:
-    description: "When what the job leaves in the cache is kept for the next jobs: true after every successful job, false never (the job only reads the cache), if-missing when the cache started empty."
+    description: "When the job's cache changes are saved for later jobs, if the job passes and may save: true always, false never, or if-missing only when the disk started empty."
     required: false
     default: "true"
   platforms:
-    description: The platforms the builder says it builds for, like linux/amd64,linux/arm64. Docker works them out by itself when left out.
+    description: "Target platforms the builder says it builds for. Rarely needed; set platforms on the build step instead."
     required: false
   buildkit-version:
-    description: The BuildKit version, like v0.35.2. Docker's stable one when left out.
+    description: "BuildKit version to run, such as v0.35.2. Defaults to Docker's stable release."
     required: false
   buildx-version:
-    description: The Buildx version, like v0.39.1, or latest. The runner's own when left out.
+    description: "Buildx version to install, such as v0.39.1 or latest. Defaults to the version already on the runner."
     required: false
   driver-opts:
-    description: Options for Buildx's docker-container driver, one per line, like network=host or env.NAME=value.
+    description: "Options for Buildx's docker-container driver, one per line."
     required: false
   max-parallelism:
-    description: How many build steps run at the same time at most. No limit when left out.
+    description: "Maximum number of build steps BuildKit runs at once. Unlimited by default."
     required: false
 outputs:
   name:
-    description: The builder's name, for a step that takes a builder.
+    description: "Name of the Buildx builder created by the step."
   cached:
-    description: "true when the builder started with the cache an earlier job left, false when it started empty."
+    description: "Set to true when the builder started with a cache an earlier job left."
 runs:
   using: node24
   main: dist/main.js
