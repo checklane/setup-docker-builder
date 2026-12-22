@@ -6,6 +6,7 @@ import {
   builderName,
   create,
   discard,
+  ended,
   isRunning,
   lastWords,
   settings,
@@ -13,9 +14,32 @@ import {
 import type { Settings } from "./builder.ts";
 import { install } from "./buildx.ts";
 import { commitModes, mount, unmount } from "./disk.ts";
-import { input, notice, reason, run, saveState, say, setOutput, timed, warning } from "./lib.ts";
+import {
+  brief,
+  input,
+  notice,
+  reason,
+  run,
+  saveState,
+  say,
+  setOutput,
+  timed,
+  warning,
+} from "./lib.ts";
 import type { Env } from "./lib.ts";
-import { clear, found, mountOf, open, size, stateOf, usedBytes } from "./state.ts";
+import {
+  clear,
+  close,
+  dropAside,
+  found,
+  mountOf,
+  open,
+  putAside,
+  putBack,
+  size,
+  stateOf,
+  usedBytes,
+} from "./state.ts";
 
 export async function setup(env: Env): Promise<void> {
   const key = input(env, "cache-key");
@@ -90,22 +114,8 @@ async function onDisk(
       holds = "empty";
     }
     const before = usedBytes(at);
-    open(at);
-    try {
-      await timed("Starting BuildKit", () => start(env, name, wanted, at));
-    } catch (error) {
-      const words = await lastWords(name);
-      await discard(name);
-      if (holds === "empty") {
-        throw error;
-      }
-      say(`${reason(error)}\n${words}`);
-      warning(
-        `BuildKit doesn’t start on the build cache of ${key}, so this job starts with an empty one. The log of this step says why.`,
-      );
-      await clear(at);
+    if (!(await startOn(env, key, name, wanted, at, holds === "whole"))) {
       holds = "empty";
-      await start(env, name, wanted, at);
     }
     saveState(env, "maxBytes", String(wanted.maxBytes));
     notice(
@@ -116,13 +126,63 @@ async function onDisk(
 
     return holds === "whole";
   } catch (error) {
-    warning(`Docker builds without the cache of ${key} in this job: ${reason(error)}`);
+    say(reason(error));
+    warning(`Docker builds without the cache of ${key} in this job: ${brief(error)}`);
     await discard(name);
     await unmount(env, key);
     saveState(env, "key", "");
 
     return null;
   }
+}
+
+// startOn starts BuildKit on the state at the mount, whole or empty, and
+// answers whether it runs on what was there. A whole state is only thrown
+// away when it is what stops BuildKit: BuildKit ends on it and starts on an
+// empty one. Whatever else fails (an image that can't be pulled, an option
+// BuildKit doesn't take) leaves it whole for the next job, and throws.
+async function startOn(
+  env: Env,
+  key: string,
+  name: string,
+  wanted: Settings,
+  at: string,
+  whole: boolean,
+): Promise<boolean> {
+  open(at);
+  try {
+    await timed("Starting BuildKit", () => start(env, name, wanted, at));
+    return true;
+  } catch (error) {
+    const stopped = await ended(name);
+    const words = await lastWords(name);
+    await discard(name);
+    if (!whole) {
+      await clear(at);
+      throw error;
+    }
+    if (!stopped) {
+      close(at);
+      throw error;
+    }
+    say(`${reason(error)}\n${words}`);
+  }
+
+  await putAside(at);
+  try {
+    await timed("Starting BuildKit on an empty cache", () => start(env, name, wanted, at));
+  } catch (error) {
+    await discard(name);
+    await putBack(at);
+    close(at);
+    throw error;
+  }
+  await dropAside(at);
+  warning(
+    `BuildKit doesn’t start on the build cache of ${key}, so this job starts with an empty one. The log of this step says why.`,
+  );
+
+  return false;
 }
 
 async function start(env: Env, name: string, wanted: Settings, at: string): Promise<void> {
@@ -137,7 +197,8 @@ async function normal(env: Env, name: string, wanted: Settings): Promise<boolean
     return true;
   } catch (error) {
     await discard(name);
-    warning(`No builder is set up, so Docker builds with its default one: ${reason(error)}`);
+    say(reason(error));
+    warning(`No builder is set up, so Docker builds with its default one: ${brief(error)}`);
     return false;
   }
 }

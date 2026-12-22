@@ -98,6 +98,26 @@ export async function isRunning(name) {
         return false;
     }
 }
+/**
+ * Whether BuildKit ran and ended by itself, once or, as Docker starts it
+ * again, over and over. It didn't when its image wasn't pulled, its volume
+ * wasn't made, or it runs still without an answer.
+ */
+export async function ended(name) {
+    try {
+        const said = await run("docker", [
+            "inspect",
+            "--format",
+            "{{.State.Running}} {{.RestartCount}} {{.State.StartedAt}}",
+            containerOf(name),
+        ]);
+        const [running, restarts, started] = said.trim().split(" ");
+        return Number(restarts) > 0 || (running === "false" && !started?.startsWith("0001-"));
+    }
+    catch {
+        return false;
+    }
+}
 /** Makes the builder's volume a bind of folder, so its state is on the disk. */
 export async function bindState(name, folder) {
     await asRoot("mkdir", ["-p", folder]);

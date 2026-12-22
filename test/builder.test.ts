@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
@@ -14,7 +15,7 @@ import { finish } from "../src/finish.ts";
 import { out, shell } from "../src/lib.ts";
 import type { Env } from "../src/lib.ts";
 import { setup } from "../src/setup.ts";
-import { close, found, open, size } from "../src/state.ts";
+import { close, found, mounts, open, size } from "../src/state.ts";
 
 type Asked = { route: string; body: unknown };
 
@@ -246,4 +247,112 @@ test("reads a release’s checksums", () => {
 test("sizes are read by people", () => {
   assert.equal(size(300 * 1024 ** 2), "300 MiB");
   assert.equal(size(2.5 * 1024 ** 3), "2.5 GiB");
+});
+
+// onWhole runs the step on a disk that holds a whole cache, with docker
+// answering as answers says and root's commands done for real. It answers
+// whether the cache is still there, and what is on the disk after.
+async function onWhole(t: TestContext, answers: (line: string) => string) {
+  const disks = await machine(t, { "/mount": { mounted: true }, "/unmount": { unmounted: true } });
+  const root = mounts.root;
+  mounts.root = folder(t);
+  t.after(() => {
+    mounts.root = root;
+  });
+  const at = path.join(mounts.root, builderName("web"));
+  const layer = path.join(at, "state", "layer");
+  fs.mkdirSync(path.dirname(layer), { recursive: true });
+  fs.writeFileSync(layer, "a layer");
+  close(at);
+  const lines = output(t);
+  const commands = docker(t, (line) => {
+    if (line.startsWith("sudo -n ")) {
+      const [command, ...args] = line.split(" ").slice(2);
+      return execFileSync(command ?? "", args, { encoding: "utf8" });
+    }
+    return answers(line);
+  });
+  const env = job(t, {
+    "INPUT_CACHE-KEY": "web",
+    CHECKLANE_DISK_URL: disks.url,
+    CHECKLANE_DISK_TOKEN: "token",
+  });
+  await setup(env);
+
+  return {
+    kept: fs.existsSync(layer),
+    disk: found(at),
+    left: fs.readdirSync(at).toSorted(),
+    // Without any builder the step has no outputs.
+    cached:
+      fs.existsSync(env.GITHUB_OUTPUT) &&
+      fs.readFileSync(env.GITHUB_OUTPUT, "utf8").includes("cached=true"),
+    said: lines.join(""),
+    unmounted: disks.asked.some((one) => one.route === "/unmount"),
+    commands,
+  };
+}
+
+function fail(message: string): never {
+  throw new Error(message);
+}
+
+test("a pull that fails leaves a whole cache as it was", async (t) => {
+  const after = await onWhole(t, (line) =>
+    line.startsWith("docker buildx create")
+      ? fail("toomanyrequests: rate limit")
+      : line.startsWith("docker inspect")
+        ? fail("no such container")
+        : "",
+  );
+  assert.deepEqual([after.kept, after.disk, after.cached], [true, "whole", false]);
+  assert.ok(after.unmounted);
+  assert.match(after.said, /::warning::Docker builds without the cache of web in this job/);
+});
+
+test("a volume that can’t be made leaves a whole cache as it was, with a normal builder", async (t) => {
+  const after = await onWhole(t, (line) =>
+    line.startsWith("docker volume create")
+      ? fail("no space")
+      : line.startsWith("docker inspect")
+        ? fail("no such container")
+        : "",
+  );
+  assert.deepEqual([after.kept, after.disk, after.cached], [true, "whole", false]);
+  assert.equal(after.commands.filter((line) => line.startsWith("docker buildx create")).length, 1);
+});
+
+test("a BuildKit that runs but doesn’t answer leaves the cache as it was", async (t) => {
+  const after = await onWhole(t, (line) =>
+    line.startsWith("docker buildx create")
+      ? fail("timeout")
+      : line.includes("RestartCount")
+        ? "true 0"
+        : "",
+  );
+  assert.deepEqual([after.kept, after.disk], [true, "whole"]);
+});
+
+test("a cache BuildKit ends on is thrown away", async (t) => {
+  let creates = 0;
+  const after = await onWhole(t, (line) =>
+    line.startsWith("docker buildx create") && ++creates === 1
+      ? fail("exited")
+      : line.includes("RestartCount")
+        ? "false 3"
+        : "",
+  );
+  assert.deepEqual([after.kept, after.cached, after.left], [false, false, ["state"]]);
+  assert.match(after.said, /::warning::BuildKit doesn’t start on the build cache of web/);
+});
+
+test("a BuildKit that ends on an empty cache too leaves the old one as it was", async (t) => {
+  const after = await onWhole(t, (line) =>
+    line.startsWith("docker buildx create")
+      ? fail("unknown flag")
+      : line.includes("RestartCount")
+        ? "false 3"
+        : "",
+  );
+  assert.deepEqual([after.kept, after.disk, after.left], [true, "whole", ["closed.json", "state"]]);
 });

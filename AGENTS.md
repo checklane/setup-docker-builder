@@ -23,8 +23,11 @@ unchanged. Write everything here as if Checklane's customers read it.
 disk (`NoSync`), so a copy from while it ran, or after a kill, can be damaged without
 BuildKit noticing. `closed.json` beside the state says BuildKit ended by itself. It is
 removed before BuildKit starts and written only after a clean stop (exit code 0, or 1 in
-versions that call the signal an error). State without it is deleted, and so is state
-BuildKit doesn't start on.
+versions that call the signal an error). State without it is deleted.
+
+**A whole cache is only thrown away for its own fault:** when BuildKit ran on it, ended, and
+starts on an empty one. When the image can't be pulled or the volume can't be made,
+BuildKit never touched it: the mark goes back and the next job finds it whole.
 
 **The config is the machine's plus ours.** Checklane's machines write
 `~/.docker/buildx/buildkitd.default.toml` with their mirror of Docker Hub. Buildx ignores

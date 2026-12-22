@@ -1,10 +1,10 @@
 // Sets the builder up: BuildKit on the disk of the cache key, or a normal
 // builder without a cache when there is no disk. Nothing here fails the job.
-import { bindState, builderName, create, discard, isRunning, lastWords, settings, } from "./builder.js";
+import { bindState, builderName, create, discard, ended, isRunning, lastWords, settings, } from "./builder.js";
 import { install } from "./buildx.js";
 import { commitModes, mount, unmount } from "./disk.js";
-import { input, notice, reason, run, saveState, say, setOutput, timed, warning } from "./lib.js";
-import { clear, found, mountOf, open, size, stateOf, usedBytes } from "./state.js";
+import { brief, input, notice, reason, run, saveState, say, setOutput, timed, warning, } from "./lib.js";
+import { clear, close, dropAside, found, mountOf, open, putAside, putBack, size, stateOf, usedBytes, } from "./state.js";
 export async function setup(env) {
     const key = input(env, "cache-key");
     const usable = key !== "" && key.length <= 128 && !/[\r\n]/.test(key);
@@ -64,21 +64,8 @@ async function onDisk(env, key, name, wanted) {
             holds = "empty";
         }
         const before = usedBytes(at);
-        open(at);
-        try {
-            await timed("Starting BuildKit", () => start(env, name, wanted, at));
-        }
-        catch (error) {
-            const words = await lastWords(name);
-            await discard(name);
-            if (holds === "empty") {
-                throw error;
-            }
-            say(`${reason(error)}\n${words}`);
-            warning(`BuildKit doesn’t start on the build cache of ${key}, so this job starts with an empty one. The log of this step says why.`);
-            await clear(at);
+        if (!(await startOn(env, key, name, wanted, at, holds === "whole"))) {
             holds = "empty";
-            await start(env, name, wanted, at);
         }
         saveState(env, "maxBytes", String(wanted.maxBytes));
         notice(holds === "whole"
@@ -87,12 +74,52 @@ async function onDisk(env, key, name, wanted) {
         return holds === "whole";
     }
     catch (error) {
-        warning(`Docker builds without the cache of ${key} in this job: ${reason(error)}`);
+        say(reason(error));
+        warning(`Docker builds without the cache of ${key} in this job: ${brief(error)}`);
         await discard(name);
         await unmount(env, key);
         saveState(env, "key", "");
         return null;
     }
+}
+// startOn starts BuildKit on the state at the mount, whole or empty, and
+// answers whether it runs on what was there. A whole state is only thrown
+// away when it is what stops BuildKit: BuildKit ends on it and starts on an
+// empty one. Whatever else fails (an image that can't be pulled, an option
+// BuildKit doesn't take) leaves it whole for the next job, and throws.
+async function startOn(env, key, name, wanted, at, whole) {
+    open(at);
+    try {
+        await timed("Starting BuildKit", () => start(env, name, wanted, at));
+        return true;
+    }
+    catch (error) {
+        const stopped = await ended(name);
+        const words = await lastWords(name);
+        await discard(name);
+        if (!whole) {
+            await clear(at);
+            throw error;
+        }
+        if (!stopped) {
+            close(at);
+            throw error;
+        }
+        say(`${reason(error)}\n${words}`);
+    }
+    await putAside(at);
+    try {
+        await timed("Starting BuildKit on an empty cache", () => start(env, name, wanted, at));
+    }
+    catch (error) {
+        await discard(name);
+        await putBack(at);
+        close(at);
+        throw error;
+    }
+    await dropAside(at);
+    warning(`BuildKit doesn’t start on the build cache of ${key}, so this job starts with an empty one. The log of this step says why.`);
+    return false;
 }
 async function start(env, name, wanted, at) {
     await bindState(name, stateOf(at));
@@ -106,7 +133,8 @@ async function normal(env, name, wanted) {
     }
     catch (error) {
         await discard(name);
-        warning(`No builder is set up, so Docker builds with its default one: ${reason(error)}`);
+        say(reason(error));
+        warning(`No builder is set up, so Docker builds with its default one: ${brief(error)}`);
         return false;
     }
 }

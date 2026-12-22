@@ -160,3 +160,8 @@ export async function ask<T>(disks: Endpoint, route: string, body: unknown): Pro
 export function reason(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
+
+/** The last line of what was thrown, for a warning: the lines before it are what led there. */
+export function brief(error: unknown): string {
+  return reason(error).trim().split("\n").at(-1)?.trim() ?? "";
+}

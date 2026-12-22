@@ -12,9 +12,12 @@ import path from "node:path";
 
 import { asRoot } from "./lib.ts";
 
+/** The folder the disks are mounted in. Tests replace root. */
+export const mounts = { root: "/var/lib/checklane-builder" };
+
 /** Where the disk of a builder is mounted. The disk keeps a folder per path, so it never changes. */
 export function mountOf(name: string): string {
-  return `/var/lib/checklane-builder/${name}`;
+  return path.join(mounts.root, name);
 }
 
 export function stateOf(mount: string): string {
@@ -59,9 +62,30 @@ export function close(mount: string): void {
   flush(mount);
 }
 
-/** Throws the state away. */
+// asideOf is where a state waits while BuildKit tries an empty one.
+function asideOf(mount: string): string {
+  return path.join(mount, "aside");
+}
+
+/** Throws the state away, and one put aside. */
 export async function clear(mount: string): Promise<void> {
-  await asRoot("rm", ["-rf", stateOf(mount)], 5 * 60 * 1000);
+  await asRoot("rm", ["-rf", stateOf(mount), asideOf(mount)], 5 * 60 * 1000);
+}
+
+/** Puts the state aside, for BuildKit to try an empty one. */
+export async function putAside(mount: string): Promise<void> {
+  await asRoot("mv", ["-T", stateOf(mount), asideOf(mount)]);
+}
+
+/** Throws away the state put aside: BuildKit starts on an empty one. */
+export async function dropAside(mount: string): Promise<void> {
+  await asRoot("rm", ["-rf", asideOf(mount)], 5 * 60 * 1000);
+}
+
+/** Puts the state back in place of the one BuildKit tried. */
+export async function putBack(mount: string): Promise<void> {
+  await asRoot("rm", ["-rf", stateOf(mount)]);
+  await asRoot("mv", ["-T", asideOf(mount), stateOf(mount)]);
 }
 
 /** How many bytes the disk holds, counted as Checklane counts them. */

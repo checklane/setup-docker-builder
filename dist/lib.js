@@ -121,3 +121,7 @@ export async function ask(disks, route, body) {
 export function reason(error) {
     return error instanceof Error ? error.message : String(error);
 }
+/** The last line of what was thrown, for a warning: the lines before it are what led there. */
+export function brief(error) {
+    return reason(error).trim().split("\n").at(-1)?.trim() ?? "";
+}
