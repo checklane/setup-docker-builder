@@ -34,6 +34,10 @@ the next `docker buildx` command starts a stopped BuildKit too, and that leaves 
 starts on an empty one. When the image can't be pulled or the volume can't be made,
 BuildKit never touched it: the mark goes back and the next job finds it whole.
 
+Known gap, for after v1: when BuildKit is killed while it opens a saved cache, then keeps
+ending with an error, and doesn't start on an empty one either, the saved cache goes back
+marked whole. `giveUp` only sees the last exit code, not the kill before it.
+
 **The config is the machine's plus ours.** Checklane's machines write
 `~/.docker/buildx/buildkitd.default.toml` with their mirror of Docker Hub. Buildx ignores
 that file once it is given a config, so `buildkitConfig` copies it and adds the cache's
