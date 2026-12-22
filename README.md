@@ -5,7 +5,7 @@
   </picture>
 </p>
 
-A GitHub Action for [Checklane](https://checklane.sh) Linux x64 runners that sets up a Docker Buildx builder backed by a Checklane disk. Image layers and BuildKit cache mounts stay on the disk between jobs, with nothing to download or upload. `docker/build-push-action`, `docker/bake-action` and `docker buildx build` use it unchanged, without `cache-from` or `cache-to`.
+A GitHub Action for [Checklane](https://checklane.sh) Linux x64 runners that sets up a Docker Buildx builder backed by a [Checklane disk](https://github.com/checklane/disk). Image layers and BuildKit cache mounts stay on the disk between jobs, with nothing to download or upload. `docker/build-push-action`, `docker/bake-action` and `docker buildx build` work with this builder unchanged, without `cache-from` or `cache-to`.
 
 > **Preview:** Disks are in preview and switched on per organization. If your organization doesn't have them yet, the step warns and sets up a normal builder without a saved cache.
 
@@ -28,7 +28,7 @@ jobs:
           tags: ghcr.io/acme/web:latest
 ```
 
-A new `cache-key` starts with an empty cache. The next job in your repository that uses the same key starts with the layers and cache mounts the last saved job left there.
+A new `cache-key` starts with an empty cache. The next job in your repository that uses the same key starts with the layers and cache mounts the last job to save left there.
 
 Plain `docker build` uses Docker's default builder instead of this one. Use `docker/build-push-action`, `docker/bake-action` or `docker buildx build`.
 
@@ -47,7 +47,7 @@ If BuildKit was killed instead of stopped cleanly, its cache may be damaged. The
 
 - **`cache-key`**: Names the Checklane disk for this builder (1 to 128 characters on one line). Use one key per image or group of images built in the same job. Because it names a Checklane disk, don't reuse a key from `checklane/disk`.
 - **`max-cache-size`**: Maximum cache size in GiB (default: `20`). BuildKit prunes the least recently used entries after builds and at the end of the job.
-- **`commit`**: Controls when cache changes are saved, as long as the job passes and is allowed to save.
+- **`commit`**: Controls when cache changes are saved, as long as the job passes and is allowed to save (see [Limits and disk rules](#limits-and-disk-rules)).
   - `true` (default): always save changes.
   - `false`: never save changes. The job reads the cache and its writes are dropped.
   - `if-missing`: save only when the disk started empty and no other job saved it in the meantime.
@@ -143,7 +143,7 @@ Add `docker/setup-qemu-action` before `checklane/setup-docker-builder` and pass 
     tags: ghcr.io/acme/web:latest
 ```
 
-### Read-only jobs
+### Jobs that don't save
 
 Use `commit: false` on jobs that should read the cache without replacing it.
 
@@ -205,8 +205,8 @@ Each `cache-key` is stored on a Checklane disk, so the disk rules apply here too
 - **4 disks per job.** Each `cache-key` counts as one of the job's 4 disks, alongside any `checklane/disk` steps.
 - **Separate keys for parallel jobs.** When jobs with the same `cache-key` overlap, each works on its own copy as last saved when it started. The last job to finish wins: its save replaces the ones before. Changes are never merged. Give parallel jobs that build different images separate keys, or use `commit: false` on jobs that shouldn't save.
 - **What saves.** Passed jobs on any branch save by default (in `push`, `pull_request`, `merge_group`, `schedule` and `workflow_dispatch` runs), so anyone who can push a branch can change what later jobs start with. Admins can restrict a repository to **Only the default branch** under **Saved by** on the [Caching page](https://checklane.sh/caching). Failed or cancelled jobs, pull requests from forks and runs started by `pull_request_target`, `issue_comment` or `workflow_run` never save, though they still start with the cache.
-- **Repository storage limit.** Repositories start with 25 GiB for all disks together (an admin can set up to 500 GiB on the Caching page). At the limit, **Keep going** (default) removes the disks used longest ago; **Stop** keeps what is there and saves no more. With several keys in one repository, make sure their `max-cache-size` totals fit inside the repository's limit.
-- **Price and retention.** Disk storage is $0.35 per GiB a month from the first GiB, with no free part. It is measured hourly and paid from credit (not free minutes). Without credit, the job runs without its disks and the step says so. A disk no job has used for 7 days is deleted.
+- **Repository storage limit.** Repositories start with 25 GiB for all disks together (an admin can set up to 500 GiB on the Caching page). At the limit, **Keep going** (default) removes the disks used longest ago; **Stop** keeps what is there and saves no more. With several keys in one repository, make sure their combined `max-cache-size` fits inside the repository's limit.
+- **Price and retention.** Disk storage is $0.35 per GiB a month from the first GiB, with no free allowance. It is measured hourly and paid from credit (not free minutes). Without credit, the step warns and sets up a normal builder without a saved cache. A disk no job has used for 7 days is deleted.
 - **Not a backup.** Each disk lives on one Checklane server and can be lost with it.
 
 See [checklane/disk limits](https://github.com/checklane/disk#limits) for the full disk rules.
