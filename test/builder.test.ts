@@ -203,7 +203,7 @@ test("without a disk, says why and sets up a normal builder", async (t) => {
   assert.deepEqual(disks.asked, [
     { route: "/mount", body: { key: "web", path: at, paths: [at], commit: "true" } },
   ]);
-  assert.match(lines.join(""), /Disks are paid from credit\. Add credit on the Billing page/);
+  assert.match(lines.join(""), /Disks are paid from credit\. Add credit at https/);
   assert.ok(commands.some((line) => line.startsWith("docker buildx create")));
 });
 
@@ -230,8 +230,11 @@ test("a second step with the key uses the builder that is there", async (t) => {
 });
 
 test("an unknown reason is said as given", () => {
-  assert.equal(why("already mounted"), "Already mounted.");
-  assert.match(why("a job mounts at most 4 disks"), /^A job mounts at most 4 disks\. Remove a/);
+  assert.equal(why("a reason from a newer machine"), "A reason from a newer machine.");
+  assert.match(
+    why("a job mounts at most 4 disks"),
+    /^A job mounts at most 4 disks\. Each cache-key/,
+  );
 });
 
 test("reads a release’s checksums", () => {

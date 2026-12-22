@@ -1,18 +1,26 @@
 // The builder's disk, as the machine mounts it: the same endpoint as
 // checklane/disk's.
+import fs from "node:fs";
 import { ask, endpoint, onChecklane, reason, warning } from "./lib.js";
 /** The commit input's values: when what the job leaves in the cache is kept. */
 export const commitModes = ["true", "false", "if-missing"];
 // advice is what to do about a disk that isn't mounted, by what the machine said.
 const advice = [
-    [/paid from credit/, "Add credit on the Billing page of your Checklane dashboard."],
-    [/billing account is locked/, "Open the Billing page of your Checklane dashboard to unlock it."],
-    [/coming soon/, "Disks aren’t on for your organization yet."],
+    [/paid from credit/, "Add credit at https://checklane.sh/usage/billing."],
+    [/billing account is locked/, "See https://checklane.sh/usage/billing to unlock it."],
+    [/coming soon/, "Your organization doesn’t have disks yet."],
     [
         /at most \d+ disks/,
-        "Remove a checklane/disk or setup-docker-builder step from this job, or put more folders on one disk.",
+        "Each cache-key and each checklane/disk step takes one: use one cache-key for the job’s images.",
     ],
-    [/did not answer|has not started/, "This is on Checklane’s side: the next job tries again."],
+    [
+        /already mounted/,
+        "A checklane/disk step of this job uses the same key: give this one another.",
+    ],
+    [
+        /did not answer|could not be (put in place|mounted)|the machine answered|fetch failed/,
+        "This is a problem at Checklane, not in your workflow. The next job tries again.",
+    ],
 ];
 /** Why the disk isn't mounted, and what to do about it. */
 export function why(said) {
@@ -27,7 +35,9 @@ export async function mount(env, key, path, commit) {
         return {
             mounted: false,
             why: onChecklane(env)
-                ? "This Checklane machine doesn’t offer disks."
+                ? fs.existsSync("/.dockerenv")
+                    ? "A job with container: can’t use a disk."
+                    : "This Checklane machine doesn’t offer disks."
                 : "The job isn’t running on Checklane.",
         };
     }
