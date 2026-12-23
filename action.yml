@@ -1,5 +1,5 @@
 name: Checklane Docker builder
-description: A Docker Buildx builder backed by a Checklane disk so layers and cache mounts stay between jobs.
+description: Keep Docker layers and BuildKit cache mounts on disk between jobs on Checklane runners. Nothing to download or upload.
 author: Checklane
 branding:
   icon: layers

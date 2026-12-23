@@ -1,13 +1,17 @@
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset=".github/assets/checklane-logo-paper.svg">
-    <img src=".github/assets/checklane-logo-ink.svg" alt="Checklane" width="240">
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/checklane/setup-docker-builder/main/.github/assets/checklane-logo-paper.svg">
+    <img src="https://raw.githubusercontent.com/checklane/setup-docker-builder/main/.github/assets/checklane-logo-ink.svg" alt="Checklane" width="240">
   </picture>
 </p>
 
-A GitHub Action for [Checklane](https://checklane.sh) Linux x64 runners that sets up a Docker Buildx builder backed by a [Checklane disk](https://github.com/checklane/disk). Image layers and BuildKit cache mounts stay on the disk between jobs, with nothing to download or upload. `docker/build-push-action`, `docker/bake-action` and `docker buildx build` work with this builder unchanged, without `cache-from` or `cache-to`.
+# Docker layer caching on disk for GitHub Actions
 
-> **Preview:** Disks are in preview and switched on per organization. If your organization doesn't have them yet, the step warns and sets up a normal builder without a saved cache.
+Instead of exporting and importing layers through `cache-from` and `cache-to` on every run, `checklane/setup-docker-builder` runs BuildKit on a mounted [Checklane disk](https://github.com/checklane/disk). Image layers and BuildKit cache mounts (`RUN --mount=type=cache`) stay on disk between jobs, with nothing to download or upload. Your `docker/build-push-action`, `docker/bake-action` and `docker buildx build` steps work unchanged.
+
+This action is for jobs on [Checklane](https://checklane.sh) Linux x64 runners. Checklane runs your GitHub Actions on faster machines for 75% less than GitHub. You pay $0.001 per vCPU-minute, billed by the second, with 3,000 free minutes a month. To use this action, [set up a Checklane account](https://checklane.sh/docs) and point `runs-on` at a Checklane runner.
+
+> **Preview:** [Checklane disks](https://checklane.sh/docs/caching/disks) are in preview and switched on per organization. Disk storage is $0.35 per GiB a month from prepaid credit (free minutes don't pay for disks). Without preview access, without credit, or off Checklane, the step warns and sets up a normal builder with no saved cache.
 
 ## Quick start
 
@@ -66,6 +70,47 @@ If BuildKit was killed instead of stopped cleanly, its cache may be damaged. The
 
 Add these snippets under `steps:` after checkout on a Checklane runner.
 
+### Replacing docker/setup-buildx-action with a gha cache
+
+Replace `docker/setup-buildx-action` with `checklane/setup-docker-builder` and remove `cache-from` and `cache-to`.
+
+Before:
+
+```yaml
+- uses: docker/setup-buildx-action@v4
+- uses: docker/build-push-action@v7
+  with:
+    push: true
+    tags: ghcr.io/acme/web:latest
+    cache-from: type=gha
+    cache-to: type=gha,mode=max
+```
+
+After:
+
+```yaml
+- uses: checklane/setup-docker-builder@v1
+  with:
+    cache-key: web
+- uses: docker/build-push-action@v7
+  with:
+    push: true
+    tags: ghcr.io/acme/web:latest
+```
+
+### Cache mounts in your Dockerfile
+
+BuildKit cache mounts (`RUN --mount=type=cache`) stay on the disk between jobs alongside image layers.
+
+```dockerfile
+FROM node:22-slim
+WORKDIR /app
+COPY package.json package-lock.json ./
+RUN --mount=type=cache,target=/root/.npm npm ci
+COPY . .
+RUN npm run build
+```
+
 ### Several images in one job
 
 One `cache-key` can hold the cache for multiple images built in the same job.
@@ -114,19 +159,6 @@ Set `load: true` to load the built image into the runner's Docker daemon so late
 - run: docker run --rm web:test npm test
 ```
 
-### Cache mounts in your Dockerfile
-
-BuildKit cache mounts (`RUN --mount=type=cache`) stay on the disk between jobs alongside image layers.
-
-```dockerfile
-FROM node:22-slim
-WORKDIR /app
-COPY package.json package-lock.json ./
-RUN --mount=type=cache,target=/root/.npm npm ci
-COPY . .
-RUN npm run build
-```
-
 ### Another platform
 
 Add `docker/setup-qemu-action` before `checklane/setup-docker-builder` and pass `platforms` on the build step. Non-native platforms run under emulation, so those builds are slower.
@@ -158,34 +190,6 @@ Use `commit: false` on jobs that should read the cache without replacing it.
     tags: web:pr
 ```
 
-### Replacing docker/setup-buildx-action with a gha cache
-
-Replace `docker/setup-buildx-action` with `checklane/setup-docker-builder` and remove `cache-from` and `cache-to`.
-
-Before:
-
-```yaml
-- uses: docker/setup-buildx-action@v4
-- uses: docker/build-push-action@v7
-  with:
-    push: true
-    tags: ghcr.io/acme/web:latest
-    cache-from: type=gha
-    cache-to: type=gha,mode=max
-```
-
-After:
-
-```yaml
-- uses: checklane/setup-docker-builder@v1
-  with:
-    cache-key: web
-- uses: docker/build-push-action@v7
-  with:
-    push: true
-    tags: ghcr.io/acme/web:latest
-```
-
 ## Switching from useblacksmith/setup-docker-builder
 
 - Keep `cache-key`, `platforms`, `buildkit-version`, `buildx-version`, `driver-opts` and `max-parallelism`.
@@ -209,7 +213,7 @@ Each `cache-key` is stored on a Checklane disk, so the disk rules apply here too
 - **Price and retention.** Disk storage is $0.35 per GiB a month from the first GiB, with no free allowance. It is measured hourly and paid from credit (not free minutes). Without credit, the step warns and sets up a normal builder without a saved cache. A disk no job has used for 7 days is deleted.
 - **Not a backup.** Each disk lives on one Checklane server and can be lost with it.
 
-See [checklane/disk limits](https://github.com/checklane/disk#limits) for the full disk rules.
+See the [persistent disks docs](https://checklane.sh/docs/caching/disks) and [checklane/disk limits](https://github.com/checklane/disk#limits) for the full disk rules.
 
 ## Off Checklane or without a disk
 
@@ -231,8 +235,8 @@ No. The post step prunes the cache to `max-cache-size`, stops BuildKit and unmou
 
 ## Development
 
-See [AGENTS.md](AGENTS.md) for how the action works, local commands and contribution rules.
+See [AGENTS.md](https://github.com/checklane/setup-docker-builder/blob/main/AGENTS.md) for how the action works, local commands and contribution rules.
 
 ## License
 
-[MIT](LICENSE)
+[MIT](https://github.com/checklane/setup-docker-builder/blob/main/LICENSE)
