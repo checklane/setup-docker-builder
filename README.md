@@ -7,11 +7,11 @@
 
 # Docker layer caching on disk for GitHub Actions
 
-Instead of exporting and importing layers through `cache-from` and `cache-to` on every run, `checklane/setup-docker-builder` runs BuildKit on a mounted [Checklane disk](https://github.com/checklane/disk). Image layers and BuildKit cache mounts (`RUN --mount=type=cache`) stay on disk between jobs, with nothing to download or upload. Your `docker/build-push-action`, `docker/bake-action` and `docker buildx build` steps work unchanged.
+Instead of exporting and importing layers through `cache-from` and `cache-to` on every run, `checklane/setup-docker-builder` runs BuildKit on a mounted [Checklane disk](https://github.com/checklane/disk). Image layers and BuildKit cache mounts (`RUN --mount=type=cache`) stay on disk between jobs, with nothing to download or upload. Your `docker/build-push-action`, `docker/bake-action` and `docker buildx build` steps keep working, and you can remove `cache-from` and `cache-to`.
 
-This action is for jobs on [Checklane](https://checklane.sh) Linux x64 runners. Checklane runs your GitHub Actions on faster machines for 75% less than GitHub. You pay $0.001 per vCPU-minute, billed by the second, with 3,000 free minutes a month. To use this action, [set up a Checklane account](https://checklane.sh/docs) and point `runs-on` at a Checklane runner.
+This action is for jobs on [Checklane](https://checklane.sh) Linux x64 runners. Checklane runs your GitHub Actions on faster machines for 75% less than GitHub. You pay $0.001 per vCPU-minute, billed by the second. To use this action, [set up a Checklane account](https://checklane.sh/docs) and point `runs-on` at a Checklane runner.
 
-> **Preview:** [Checklane disks](https://checklane.sh/docs/caching/disks) are in preview and switched on per organization. Disk storage is $0.35 per GiB a month from prepaid credit (free minutes don't pay for disks). Without preview access, without credit, or off Checklane, the step warns and sets up a normal builder with no saved cache.
+> **Preview:** [Checklane disks](https://checklane.sh/docs/caching/disks) are in preview and switched on per organization. Disk storage is $0.35 per GiB a month, paid from credit, not free minutes. Without preview access, without credit, or off Checklane, the step warns and sets up a normal builder with no saved cache.
 
 ## Quick start
 
