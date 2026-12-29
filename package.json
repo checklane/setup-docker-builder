@@ -15,10 +15,10 @@
     "check": "pnpm typecheck && pnpm lint && pnpm format:check && pnpm test"
   },
   "devDependencies": {
-    "@types/node": "24.19.2",
-    "oxfmt": "0.78.0",
-    "oxlint": "1.93.0",
-    "typescript": "7.0.2"
+    "@types/node": "24.19.5",
+    "oxfmt": "0.84.0",
+    "oxlint": "1.99.0",
+    "typescript": "7.1.2"
   },
   "engines": {
     "node": ">=24"
