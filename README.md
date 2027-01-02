@@ -11,7 +11,7 @@ Instead of exporting and importing layers through `cache-from` and `cache-to` on
 
 This action is for jobs on [Checklane](https://checklane.sh) Linux x64 runners. Checklane runs your GitHub Actions on faster machines for 75% less than GitHub. You pay $0.001 per vCPU-minute, billed by the second. To use this action, [set up a Checklane account](https://checklane.sh/docs) and point `runs-on` at a Checklane runner.
 
-> **Preview:** [Checklane disks](https://checklane.sh/docs/caching/disks) are in preview and switched on per organization. Disk storage is $0.35 per GiB a month, paid from credit, not free minutes. Without preview access, without credit, or off Checklane, the step warns and sets up a normal builder with no saved cache.
+> The cache is kept on a [Checklane disk](https://checklane.sh/docs/caching/disks), at $0.35 per GiB a month from the first GiB. Storage is paid from credit, not free minutes. Without credit or off Checklane, the step warns and sets up a normal builder with no saved cache.
 
 ## Quick start
 
@@ -217,7 +217,7 @@ See the [persistent disks docs](https://checklane.sh/docs/caching/disks) and [ch
 
 ## Off Checklane or without a disk
 
-Off Checklane, or when a disk can't be mounted (for example, without preview access, without credit or over the 4-disk limit), the action warns and sets up a normal builder without a saved cache. **The action never fails your job.**
+Off Checklane, or when a disk can't be mounted (for example, without credit or over the 4-disk limit), the action warns and sets up a normal builder without a saved cache. **The action never fails your job.**
 
 ## FAQ
 
